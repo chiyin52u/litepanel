@@ -920,6 +920,7 @@ async function pageOverview(soft) {
           <p class="overview-sub">${esc((h.platform || h.os || "—").trim())} · 已运行 ${esc(fmtUptime(h.uptime))}${h.time ? ` · ${esc(h.timezone || "")}` : ""}</p>
         </div>
         <div class="overview-hero-actions">
+          <button type="button" class="btn btn-outline-secondary" id="panel-update" disabled><i class="bi bi-arrow-repeat"></i> 检查更新</button>
           <button type="button" class="btn btn-outline-secondary" id="open-host-term" ${h.os === "windows" ? "disabled title=\"仅 Linux 可用\"" : ""}><i class="bi bi-terminal"></i> 主机终端</button>
           <button type="button" class="btn btn-outline-secondary" id="open-procs"><i class="bi bi-list-ul"></i> 进程 ${h.procCount || 0}</button>
           <button type="button" class="btn btn-outline-secondary" id="open-service-logs"><i class="bi bi-journal-text"></i> 系统日志</button>
@@ -948,6 +949,7 @@ async function pageOverview(soft) {
           <h3><i class="bi bi-pc-display"></i> 主机信息</h3>
           <dl class="facts">
             <div><dt>主机名</dt><dd>${esc(h.hostname || "—")}</dd></div>
+            <div><dt>面板</dt><dd id="panel-version">…</dd></div>
             <div><dt>系统时间</dt><dd>${esc(h.time || "—")}${h.timezone ? `<div class="sub">${esc(h.timezone)}</div>` : ""}</dd></div>
             <div><dt>系统</dt><dd>${esc((h.platform || h.os || "—").trim())}</dd></div>
             <div><dt>内核</dt><dd>${esc(h.kernel || "—")}</dd></div>
@@ -986,6 +988,102 @@ async function pageOverview(soft) {
   if (openLogs) bindBusy(openLogs, () => openServiceLogs());
   const dockerSettings = $("#docker-settings");
   if (dockerSettings) bindBusy(dockerSettings, () => openDockerSettings());
+  loadPanelUpdate(false);
+}
+
+function paintPanelUpdate(info) {
+  const btn = $("#panel-update");
+  const ver = $("#panel-version");
+  if (ver) ver.textContent = info && info.current ? info.current : "—";
+  if (!btn) return;
+  btn.classList.remove("btn-primary");
+  btn.classList.add("btn-outline-secondary");
+  btn.onclick = null;
+  if (state.panelUpdating) {
+    btn.disabled = true;
+    btn.innerHTML = `<i class="bi bi-arrow-repeat"></i> 正在更新`;
+    return;
+  }
+  if (!info) {
+    btn.disabled = true;
+    btn.innerHTML = `<i class="bi bi-arrow-repeat"></i> 检查更新`;
+    return;
+  }
+  if (info.available && info.supported) {
+    btn.disabled = false;
+    btn.classList.add("btn-primary");
+    btn.classList.remove("btn-outline-secondary");
+    btn.innerHTML = `<i class="bi bi-cloud-arrow-down"></i> 更新到 ${esc(info.latest)}`;
+    btn.onclick = () => runBusy(btn, () => startPanelUpdate(info));
+    return;
+  }
+  btn.disabled = true;
+  btn.title = info.error || "";
+  if (info.error) {
+    btn.innerHTML = `<i class="bi bi-cloud-slash"></i> ${esc(info.supported ? "检查更新失败" : "不能在线更新")}`;
+    return;
+  }
+  btn.innerHTML = `<i class="bi bi-check2"></i> 已是 ${esc(info.current)}`;
+}
+
+async function loadPanelUpdate(force) {
+  if (!force && state.panelUpdate && Date.now() - (state.panelUpdateAt || 0) < 60000) {
+    paintPanelUpdate(state.panelUpdate);
+    return;
+  }
+  paintPanelUpdate(state.panelUpdate || null);
+  try {
+    const info = await api("/api/update");
+    state.panelUpdate = info;
+    state.panelUpdateAt = Date.now();
+    paintPanelUpdate(info);
+  } catch (err) {
+    const btn = $("#panel-update");
+    if (!btn || state.panelUpdating) return;
+    btn.disabled = true;
+    btn.title = err.message || "";
+    btn.innerHTML = `<i class="bi bi-cloud-slash"></i> 无法检查更新`;
+  }
+}
+
+async function startPanelUpdate(info) {
+  const btn = $("#panel-update");
+  if (!info || !info.latest) return;
+  if (!await confirmBox(`更新到 ${info.latest}？面板会中断一会儿，正在运行的容器不会重启。`)) return;
+  try {
+    await api("/api/update", { method: "POST" });
+  } catch (err) {
+    toast(err.message, "err");
+    return;
+  }
+  if (btn) btn.dataset.busyKeep = "1";
+  state.panelUpdating = true;
+  toast("正在更新，面板会短暂中断");
+  paintPanelUpdate(info);
+  waitForPanelVersion(info.latest);
+}
+
+async function waitForPanelVersion(version) {
+  const ticket = (state.panelUpdateTicket || 0) + 1;
+  state.panelUpdateTicket = ticket;
+  const deadline = Date.now() + 180000;
+  while (Date.now() < deadline && ticket === state.panelUpdateTicket) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    try {
+      const res = await fetch("/api/health", { cache: "no-store" });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (data.version === version) {
+        toast("已更新到 " + version, "ok");
+        location.reload();
+        return;
+      }
+    } catch { /* 面板正在重启 */ }
+  }
+  if (ticket !== state.panelUpdateTicket) return;
+  state.panelUpdating = false;
+  toast("更新尚未完成，可查看服务器 /tmp/litepanel-self-update.log", "err");
+  loadPanelUpdate(true);
 }
 
 async function openServiceLogs() {
