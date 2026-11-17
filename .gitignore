@@ -1,0 +1,12 @@
+/data/
+/bin/
+/dist/
+.DS_Store
+*.exe
+*.db
+*.db-wal
+*.db-shm
+.env
+/.cursor/
+/.idea/*
+/scripts/codemirror/node_modules/

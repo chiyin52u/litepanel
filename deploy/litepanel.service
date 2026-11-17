@@ -1,0 +1,15 @@
+[Unit]
+Description=LitePanel Docker control panel
+After=network-online.target docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+ExecStart=/home/cyAdmin/litepanel
+EnvironmentFile=-/etc/litepanel.env
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
