@@ -66,7 +66,6 @@ func New(st *store.Store, au *auth.Manager, dk *dockerx.Service, cp *compose.Man
 	authed.GET("/overview", api.overview)
 	authed.GET("/update", api.panelUpdate)
 	authed.POST("/update", api.panelUpdateApply)
-	authed.GET("/time", api.systemTime)
 	authed.GET("/processes", api.processes)
 	authed.GET("/cleanup", api.cleanupPreview)
 	authed.POST("/cleanup", api.cleanupRun)

@@ -22,11 +22,6 @@ const state = {
   composeCm: null,
   composeDirty: false,
   containersFp: "",
-  clockTimer: 0,
-  clockServerAt: 0,
-  clockLocalAt: 0,
-  clockTz: "",
-  clockSyncAt: 0,
   panelName: "LitePanel",
 };
 
@@ -245,7 +240,6 @@ function showLogin() {
   state.tasks = [];
   closeTaskPanel();
   closeSettingsPanel();
-  stopSysClock();
   $("#app").classList.add("hidden");
   $("#login").classList.remove("hidden");
   applyPanelName(state.panelName);
@@ -257,57 +251,6 @@ function showApp() {
   $("#who").textContent = state.user;
   applyPanelName(state.panelName);
   connectTasks();
-  startSysClock();
-}
-
-function stopSysClock() {
-  clearInterval(state.clockTimer);
-  state.clockTimer = 0;
-}
-
-function formatSysClock(date, tz) {
-  const pad = (n) => String(n).padStart(2, "0");
-  const text = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-  return tz ? `${text} ${tz}` : text;
-}
-
-function paintSysClock() {
-  const el = $("#sys-clock");
-  if (!el) return;
-  if (!state.clockServerAt || !state.clockLocalAt) {
-    el.textContent = "—";
-    return;
-  }
-  const now = new Date(state.clockServerAt + (Date.now() - state.clockLocalAt));
-  el.textContent = formatSysClock(now, state.clockTz || "");
-  el.title = "服务器系统时间" + (state.clockTz ? " · " + state.clockTz : "");
-}
-
-async function syncSysClock() {
-  try {
-    const data = await api("/api/time");
-    const server = Date.parse(data.time);
-    if (!Number.isFinite(server)) return;
-    state.clockServerAt = server;
-    state.clockLocalAt = Date.now();
-    state.clockTz = data.timezone || "";
-    paintSysClock();
-  } catch {
-    /* keep last skew */
-  }
-}
-
-function startSysClock() {
-  stopSysClock();
-  syncSysClock();
-  state.clockTimer = setInterval(() => {
-    paintSysClock();
-    if (!state.clockSyncAt || Date.now() - state.clockSyncAt > 30000) {
-      state.clockSyncAt = Date.now();
-      syncSysClock();
-    }
-  }, 1000);
-  state.clockSyncAt = Date.now();
 }
 
 function taskStatus(status) {
@@ -942,15 +885,6 @@ async function pageOverview(soft) {
   const h = data.host || {};
   const d = data.docker || {};
   setDockerPill(d);
-  if (h.time) {
-    const server = Date.parse(h.time);
-    if (Number.isFinite(server)) {
-      state.clockServerAt = server;
-      state.clockLocalAt = Date.now();
-      state.clockTz = h.timezone || state.clockTz;
-      paintSysClock();
-    }
-  }
   $("#content").innerHTML = `
     <div class="overview">
       ${h.os === "windows" ? '<p class="hint">当前进程跑在 Windows 上，适合开发调试。正式使用请部署到 Linux 主机。</p>' : ""}
@@ -1561,7 +1495,7 @@ async function pageContainers(soft) {
   if (needShell) {
     $("#content").innerHTML = toolbar("搜索容器或镜像", "创建容器") + `
       <div id="c-storm" class="hidden storm-box"></div>
-      <p class="hint">勾选一个或多个容器，可以打包成 docker-compose.yml，然后下载或保存到 Compose。业务容器默认「失败最多重启 5 次」，避免崩溃循环。</p>
+      <p class="hint">勾选一个或多个容器，可以打包成 docker-compose.yml，然后下载或保存到 Compose。业务容器默认「失败最多重启 1 次」，避免崩溃循环。</p>
       <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
         <th><input type="checkbox" data-pick="all" title="全选"></th>
         <th>名称</th><th>镜像</th><th>状态</th><th>端口</th><th>内网 IP</th><th>CPU</th><th>内存</th><th>操作</th>
@@ -1784,13 +1718,14 @@ async function openCreateContainer() {
         <p class="hint wide">只列出本机已经下载的镜像，未使用的排在前面。</p>
         <label class="wide">启动命令<input id="f-cmd" placeholder="空格分隔，留空则使用镜像默认命令"></label>
         <label>重启策略<select id="f-restart">
+          <option value="on-failure:1">失败最多重启 1 次</option>
           <option value="on-failure:5">失败最多重启 5 次</option>
           <option value="unless-stopped">unless-stopped（无限）</option>
           <option value="always">always（无限）</option>
           <option value="on-failure:0">on-failure（无限）</option>
           <option value="no">no（不自动重启）</option>
         </select></label>
-        <p class="hint wide">业务容器默认限制重启次数，避免崩溃循环拖垮 dockerd。</p>
+        <p class="hint wide">业务容器默认失败只重启 1 次，避免崩溃循环拖垮 dockerd。</p>
         <div class="wide checks"><label class="check"><input type="checkbox" id="f-start" checked>创建后立即启动</label></div>`,
     },
     {
@@ -1837,7 +1772,7 @@ async function openCreateContainer() {
   bindLineEditor("le-ports", "");
   bindLineEditor("le-env", "TZ=Asia/Shanghai");
   bindLineEditor("le-vol", "");
-  $("#f-restart").value = "on-failure:5";
+  $("#f-restart").value = "on-failure:1";
   $("#f-mode").value = "networks";
   const toggleNets = () => $("#f-nets").classList.toggle("hidden", $("#f-mode").value !== "networks");
   $("#f-mode").onchange = toggleNets;
@@ -1914,6 +1849,7 @@ async function openEditContainer(id) {
         <label>名称<input id="f-name" value="${esc(detail.name || "")}"></label>
         <label>镜像<select id="f-image">${imageSelectHTML(images, containers)}</select></label>
         <label>重启策略<select id="f-restart">
+          <option value="on-failure:1">失败最多重启 1 次</option>
           <option value="on-failure:5">失败最多重启 5 次</option>
           <option value="unless-stopped">unless-stopped（无限）</option>
           <option value="always">always（无限）</option>

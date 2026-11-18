@@ -12,7 +12,7 @@ import (
 )
 
 // DefaultBusinessRestartRetries 业务容器 on-failure 的默认最大重启次数。
-const DefaultBusinessRestartRetries = 5
+const DefaultBusinessRestartRetries = 1
 
 const (
 	stormMinDelta        = 5
@@ -33,7 +33,7 @@ var restartWatch = struct {
 	byID map[string]*restartSample
 }{byID: map[string]*restartSample{}}
 
-// ParseRestartPolicy 解析重启策略。on-failure 未写次数时默认 5；on-failure:0 表示不限制。
+// ParseRestartPolicy 解析重启策略。on-failure 未写次数时默认 1；on-failure:0 表示不限制。
 func ParseRestartPolicy(raw string) (container.RestartPolicy, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

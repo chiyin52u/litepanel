@@ -37,8 +37,3 @@ func (a *API) ping(c *gin.Context) {
 	info := a.docker.EngineInfo(c.Request.Context())
 	c.JSON(http.StatusOK, gin.H{"ok": info.OK, "version": info.Version, "error": info.Error})
 }
-
-func (a *API) systemTime(c *gin.Context) {
-	now, tz := systemx.NowClock()
-	c.JSON(http.StatusOK, gin.H{"time": now, "timezone": tz})
-}

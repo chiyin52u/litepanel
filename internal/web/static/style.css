@@ -220,17 +220,6 @@ nav button.active { background: rgba(23, 138, 75, 0.45); color: #f3fff7; box-sha
 .settings-item:hover { background: var(--hover-bg); color: var(--hover-text); }
 .settings-item.settings-danger:hover { background: var(--danger-soft); color: #8d2d2d; }
 .settings-item i { width: 1em; text-align: center; }
-.sys-clock {
-  font-variant-numeric: tabular-nums;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-  padding: 4px 10px;
-  border: 1px solid #c5ddd0;
-  border-radius: var(--radius);
-  background: var(--primary-soft-2);
-}
 .topbar h1 {
   display: inline-flex;
   align-items: center;
