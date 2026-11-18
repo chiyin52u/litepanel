@@ -141,6 +141,35 @@ nav button i { width: 1.15rem; text-align: center; font-size: 15px; }
 nav button:hover { background: rgba(61, 206, 122, 0.22); color: #e7f6ee; }
 nav button.active { background: rgba(23, 138, 75, 0.45); color: #f3fff7; box-shadow: inset 3px 0 0 #3dce7a; }
 .side-foot { margin-top: auto; padding: 12px 8px 0; color: #7f9487; font-size: 12px; }
+.side-ver {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px 8px;
+  margin: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.3;
+  cursor: pointer;
+  text-align: left;
+}
+.side-ver:hover:not(:disabled) {
+  background: rgba(61, 206, 122, 0.16);
+  color: #e7f6ee;
+}
+.side-ver:disabled { opacity: 0.7; cursor: default; }
+.side-ver.side-ver-update {
+  color: #f3fff7;
+  background: rgba(23, 138, 75, 0.45);
+}
+.side-ver.side-ver-update:hover:not(:disabled) {
+  background: rgba(23, 138, 75, 0.6);
+}
+.side-ver.side-ver-err { color: #f0c2b8; }
 
 .main { margin-left: 232px; min-height: 100vh; }
 .topbar {

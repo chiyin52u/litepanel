@@ -920,7 +920,6 @@ async function pageOverview(soft) {
           <p class="overview-sub">${esc((h.platform || h.os || "—").trim())} · 已运行 ${esc(fmtUptime(h.uptime))}${h.time ? ` · ${esc(h.timezone || "")}` : ""}</p>
         </div>
         <div class="overview-hero-actions">
-          <button type="button" class="btn btn-outline-secondary" id="panel-update" disabled><i class="bi bi-arrow-repeat"></i> 检查更新</button>
           <button type="button" class="btn btn-outline-secondary" id="open-host-term" ${h.os === "windows" ? "disabled title=\"仅 Linux 可用\"" : ""}><i class="bi bi-terminal"></i> 主机终端</button>
           <button type="button" class="btn btn-outline-secondary" id="open-procs"><i class="bi bi-list-ul"></i> 进程 ${h.procCount || 0}</button>
           <button type="button" class="btn btn-outline-secondary" id="open-service-logs"><i class="bi bi-journal-text"></i> 系统日志</button>
@@ -949,7 +948,7 @@ async function pageOverview(soft) {
           <h3><i class="bi bi-pc-display"></i> 主机信息</h3>
           <dl class="facts">
             <div><dt>主机名</dt><dd>${esc(h.hostname || "—")}</dd></div>
-            <div><dt>面板</dt><dd id="panel-version">…</dd></div>
+            <div><dt>面板</dt><dd id="panel-version">${esc(state.panelVersion || "…")}</dd></div>
             <div><dt>系统时间</dt><dd>${esc(h.time || "—")}${h.timezone ? `<div class="sub">${esc(h.timezone)}</div>` : ""}</dd></div>
             <div><dt>系统</dt><dd>${esc((h.platform || h.os || "—").trim())}</dd></div>
             <div><dt>内核</dt><dd>${esc(h.kernel || "—")}</dd></div>
@@ -988,62 +987,90 @@ async function pageOverview(soft) {
   if (openLogs) bindBusy(openLogs, () => openServiceLogs());
   const dockerSettings = $("#docker-settings");
   if (dockerSettings) bindBusy(dockerSettings, () => openDockerSettings());
-  loadPanelUpdate(false);
+  paintPanelUpdate(state.panelUpdate || null);
+}
+
+function setPanelVersionText(version) {
+  if (!version) return;
+  state.panelVersion = version;
+  const ver = $("#ver");
+  if (ver) ver.textContent = version;
+  const panel = $("#panel-version");
+  if (panel) panel.textContent = version;
 }
 
 function paintPanelUpdate(info) {
   const btn = $("#panel-update");
-  const ver = $("#panel-version");
-  if (ver) ver.textContent = info && info.current ? info.current : "—";
+  const current = info?.current || state.panelVersion || "";
+  if (current) setPanelVersionText(current);
   if (!btn) return;
-  btn.classList.remove("btn-primary");
-  btn.classList.add("btn-outline-secondary");
+  btn.classList.remove("side-ver-update", "side-ver-err");
   btn.onclick = null;
+  btn.title = "";
+  const label = (text) => {
+    btn.innerHTML = text;
+  };
   if (state.panelUpdating) {
     btn.disabled = true;
-    btn.innerHTML = `<i class="bi bi-arrow-repeat"></i> 正在更新`;
+    label("正在更新…");
+    btn.title = "面板正在更新";
     return;
   }
-  if (!info) {
+  if (state.panelUpdateChecking) {
     btn.disabled = true;
-    btn.innerHTML = `<i class="bi bi-arrow-repeat"></i> 检查更新`;
+    label("检查中…");
+    btn.title = "正在检查更新";
     return;
   }
-  if (info.available && info.supported) {
+  if (info && info.available && info.supported) {
     btn.disabled = false;
-    btn.classList.add("btn-primary");
-    btn.classList.remove("btn-outline-secondary");
-    btn.innerHTML = `<i class="bi bi-cloud-arrow-down"></i> 更新到 ${esc(info.latest)}`;
+    btn.classList.add("side-ver-update");
+    label(`更新到 ${esc(info.latest)}`);
+    btn.title = `发现新版本 ${info.latest}，点击安装`;
     btn.onclick = () => runBusy(btn, () => startPanelUpdate(info));
     return;
   }
-  btn.disabled = true;
-  btn.title = info.error || "";
-  if (info.error) {
-    btn.innerHTML = `<i class="bi bi-cloud-slash"></i> ${esc(info.supported ? "检查更新失败" : "不能在线更新")}`;
+  btn.disabled = false;
+  btn.onclick = () => runBusy(btn, () => checkPanelUpdate());
+  if (!info) {
+    label(`v<span id="ver">${esc(current || "…")}</span>`);
+    btn.title = "点击检查更新";
     return;
   }
-  btn.innerHTML = `<i class="bi bi-check2"></i> 已是 ${esc(info.current)}`;
+  if (info.error) {
+    btn.classList.add("side-ver-err");
+    label(`v<span id="ver">${esc(current || "…")}</span>`);
+    btn.title = info.supported === false ? (info.error || "不能在线更新") : (info.error || "检查更新失败，点击重试");
+    return;
+  }
+  label(`v<span id="ver">${esc(info.current || current || "…")}</span>`);
+  btn.title = `已是最新 ${info.current || current}，点击重新检查`;
 }
 
-async function loadPanelUpdate(force) {
-  if (!force && state.panelUpdate && Date.now() - (state.panelUpdateAt || 0) < 60000) {
-    paintPanelUpdate(state.panelUpdate);
-    return;
-  }
+async function checkPanelUpdate() {
+  if (state.panelUpdating || state.panelUpdateChecking) return;
+  state.panelUpdateChecking = true;
   paintPanelUpdate(state.panelUpdate || null);
   try {
     const info = await api("/api/update");
     state.panelUpdate = info;
     state.panelUpdateAt = Date.now();
-    paintPanelUpdate(info);
+    if (info.current) state.panelVersion = info.current;
+    if (info.available && info.supported) toast(`发现新版本 ${info.latest}`, "ok");
+    else if (!info.error) toast("已是最新版本", "ok");
+    else toast(info.error, "err");
   } catch (err) {
-    const btn = $("#panel-update");
-    if (!btn || state.panelUpdating) return;
-    btn.disabled = true;
-    btn.title = err.message || "";
-    btn.innerHTML = `<i class="bi bi-cloud-slash"></i> 无法检查更新`;
+    state.panelUpdate = { error: err.message || "无法检查更新", supported: true, current: state.panelVersion || "" };
+    toast(err.message || "无法检查更新", "err");
+  } finally {
+    state.panelUpdateChecking = false;
+    paintPanelUpdate(state.panelUpdate || null);
   }
+}
+
+async function loadPanelUpdate(force) {
+  if (force) return checkPanelUpdate();
+  paintPanelUpdate(state.panelUpdate || null);
 }
 
 async function startPanelUpdate(info) {
@@ -5247,8 +5274,11 @@ $("#nav").onclick = (event) => {
 window.addEventListener("hashchange", () => { if (state.token) route(); });
 
 fetch("/api/health").then((res) => res.json()).then((data) => {
-  if (data.version) $("#ver").textContent = data.version;
-}).catch(() => {});
+  if (data.version) setPanelVersionText(data.version);
+  paintPanelUpdate(state.panelUpdate || null);
+}).catch(() => {
+  paintPanelUpdate(state.panelUpdate || null);
+});
 
 (async function boot() {
   if (!state.token) { showLogin(); return; }
