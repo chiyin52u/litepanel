@@ -27,6 +27,7 @@ const state = {
   clockLocalAt: 0,
   clockTz: "",
   clockSyncAt: 0,
+  panelName: "LitePanel",
 };
 
 const pageMeta = {
@@ -196,6 +197,43 @@ function withBusyKey(key, fn) {
     .finally(() => actionBusyKeys.delete(id));
 }
 
+function panelName() {
+  return (state.panelName || "").trim() || "LitePanel";
+}
+
+function applyPanelName(name) {
+  state.panelName = (name || "").trim() || "LitePanel";
+  const brand = $("#side-brand");
+  if (brand) brand.textContent = state.panelName;
+  const loginBrand = $("#login-brand");
+  if (loginBrand) loginBrand.textContent = state.panelName;
+  if (!state.token) {
+    document.title = state.panelName;
+    return;
+  }
+  if (state.page && titles[state.page]) {
+    document.title = titles[state.page] + " · " + state.panelName;
+  } else {
+    document.title = state.panelName;
+  }
+}
+
+function closeSettingsPanel() {
+  const panel = $("#settings-panel");
+  const btn = $("#settings-btn");
+  if (panel) panel.classList.add("hidden");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
+function toggleSettingsPanel() {
+  const panel = $("#settings-panel");
+  if (!panel) return;
+  const open = panel.classList.toggle("hidden") === false;
+  const btn = $("#settings-btn");
+  if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) closeTaskPanel();
+}
+
 function showLogin() {
   clearInterval(state.timer);
   clearInterval(state.dockerTimer);
@@ -206,15 +244,18 @@ function showLogin() {
   }
   state.tasks = [];
   closeTaskPanel();
+  closeSettingsPanel();
   stopSysClock();
   $("#app").classList.add("hidden");
   $("#login").classList.remove("hidden");
+  applyPanelName(state.panelName);
 }
 
 function showApp() {
   $("#login").classList.add("hidden");
   $("#app").classList.remove("hidden");
   $("#who").textContent = state.user;
+  applyPanelName(state.panelName);
   connectTasks();
   startSysClock();
 }
@@ -2692,6 +2733,7 @@ async function finishDelete(name, down) {
 }
 
 function openPassword() {
+  closeSettingsPanel();
   openModal(modalTitle("bi-key", "修改密码"), `<form class="form">
     <label>原密码<input id="f-old" type="password"></label>
     <label>新密码<input id="f-new" type="password" placeholder="至少 6 位"></label>
@@ -2704,6 +2746,33 @@ function openPassword() {
       toast("密码已更新，请重新登录", "ok");
       clearSession();
       showLogin();
+    } catch (err) { toast(err.message, "err"); }
+  });
+}
+
+function openPanelName() {
+  closeSettingsPanel();
+  openModal(modalTitle("bi-pencil-square", "修改面板名称"), `<form class="form">
+    <label>面板名称<input id="f-panel-name" maxlength="32" value="${esc(panelName())}" placeholder="LitePanel" required></label>
+    <p class="hint">显示在登录页、侧栏和浏览器标题，最多 32 个字符。</p>
+  </form>`, `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">保存</button>`);
+  $("#m-cancel").onclick = closeModal;
+  const input = $("#f-panel-name");
+  if (input) {
+    input.focus();
+    input.select();
+  }
+  bindBusy($("#m-ok"), async () => {
+    const name = ($("#f-panel-name").value || "").trim();
+    if (!name) {
+      toast("请输入面板名称", "err");
+      return;
+    }
+    try {
+      const data = await api("/api/settings", { method: "PUT", body: { name } });
+      applyPanelName(data.name || name);
+      closeModal();
+      toast("面板名称已更新", "ok");
     } catch (err) { toast(err.message, "err"); }
   });
 }
@@ -5156,7 +5225,7 @@ function route() {
   const page = (location.hash || "#/overview").replace("#/", "") || "overview";
   state.page = routes[page] ? page : "overview";
   $("#title").innerHTML = pageTitle(state.page);
-  document.title = titles[state.page] + " · LitePanel";
+  document.title = titles[state.page] + " · " + panelName();
   document.querySelectorAll("#nav button").forEach((btn) => btn.classList.toggle("active", btn.dataset.page === state.page));
   clearInterval(state.timer);
   state.containersFp = "";
@@ -5188,8 +5257,13 @@ $("#login-form").addEventListener("submit", async (event) => {
   }
 });
 
-$("#logout").onclick = () => { clearSession(); showLogin(); };
+$("#logout").onclick = () => { closeSettingsPanel(); clearSession(); showLogin(); };
 bindBusy($("#pwd-btn"), () => openPassword());
+bindBusy($("#panel-name-btn"), () => openPanelName());
+$("#settings-btn").onclick = (event) => {
+  event.stopPropagation();
+  toggleSettingsPanel();
+};
 $("#modal-x").onclick = closeModal;
 document.addEventListener("visibilitychange", () => {
   if (!pageVisible() || !state.token) return;
@@ -5201,9 +5275,11 @@ document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   if ($("#ctx-menu")) { hideCtxMenu(); return; }
   if (!$("#modal").classList.contains("hidden")) { closeModal(); return; }
+  closeSettingsPanel();
   closeTaskPanel();
 });
 $("#tasks-btn").onclick = () => {
+  closeSettingsPanel();
   $("#task-panel").classList.toggle("hidden");
   if (!$("#task-panel").classList.contains("hidden")) renderTasks();
 };
@@ -5216,6 +5292,7 @@ document.addEventListener("click", (event) => {
     if (onMoreMenu && item.querySelector(".more-menu") === onMoreMenu) return;
     item.removeAttribute("open");
   });
+  if (!event.target.closest(".settings-anchor")) closeSettingsPanel();
   if (event.target.closest(".task-anchor")) return;
   closeTaskPanel();
 });
@@ -5275,6 +5352,7 @@ window.addEventListener("hashchange", () => { if (state.token) route(); });
 
 fetch("/api/health").then((res) => res.json()).then((data) => {
   if (data.version) setPanelVersionText(data.version);
+  if (data.name) applyPanelName(data.name);
   paintPanelUpdate(state.panelUpdate || null);
 }).catch(() => {
   paintPanelUpdate(state.panelUpdate || null);
@@ -5285,6 +5363,7 @@ fetch("/api/health").then((res) => res.json()).then((data) => {
   try {
     const me = await api("/api/me");
     state.user = me.username;
+    if (me.name) applyPanelName(me.name);
     showApp();
     route();
     watchDocker();

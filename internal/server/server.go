@@ -43,7 +43,7 @@ func New(st *store.Store, au *auth.Manager, dk *dockerx.Service, cp *compose.Man
 	_ = r.SetTrustedProxies(nil)
 	r.Use(gin.Recovery(), securityHeaders)
 	r.GET("/api/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"ok": true, "version": version.Version})
+		c.JSON(http.StatusOK, gin.H{"ok": true, "version": version.Version, "name": api.panelName()})
 	})
 	r.POST("/api/login", api.login)
 	r.GET("/api/files/raw", api.downloadRaw)
@@ -61,6 +61,8 @@ func New(st *store.Store, au *auth.Manager, dk *dockerx.Service, cp *compose.Man
 	authed.GET("/tasks/events", api.taskEvents)
 	authed.GET("/me", api.me)
 	authed.PUT("/password", api.password)
+	authed.GET("/settings", api.getSettings)
+	authed.PUT("/settings", api.saveSettings)
 	authed.GET("/overview", api.overview)
 	authed.GET("/update", api.panelUpdate)
 	authed.POST("/update", api.panelUpdateApply)

@@ -49,7 +49,11 @@ func (a *API) me(c *gin.Context) {
 	if _, err := os.Stat(filepath.Join(a.dataDir, "initial-password")); err == nil {
 		mustChange = true
 	}
-	c.JSON(http.StatusOK, gin.H{"username": username(c), "mustChangePassword": mustChange})
+	c.JSON(http.StatusOK, gin.H{
+		"username":           username(c),
+		"mustChangePassword": mustChange,
+		"name":               a.panelName(),
+	})
 }
 
 func (a *API) password(c *gin.Context) {

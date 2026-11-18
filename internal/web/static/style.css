@@ -186,7 +186,40 @@ nav button.active { background: rgba(23, 138, 75, 0.45); color: #f3fff7; box-sha
   top: 0;
   z-index: 5;
 }
-#who { color: var(--muted); font-size: 13px; }
+#who { font-weight: 600; }
+.settings-anchor { position: relative; }
+#settings-btn .settings-caret { font-size: 11px; opacity: 0.7; }
+.settings-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 180px;
+  padding: 6px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(16, 32, 24, 0.16);
+  z-index: 15;
+  display: grid;
+  gap: 2px;
+}
+.settings-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius);
+  padding: 9px 12px;
+  text-align: left;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.2;
+}
+.settings-item:hover { background: var(--hover-bg); color: var(--hover-text); }
+.settings-item.settings-danger:hover { background: var(--danger-soft); color: #8d2d2d; }
+.settings-item i { width: 1em; text-align: center; }
 .sys-clock {
   font-variant-numeric: tabular-nums;
   font-size: 13px;
