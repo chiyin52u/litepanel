@@ -1,36 +1,141 @@
-# litepanel服务器控制面板
+# LitePanel
 
-#### Description
-服务器控制面板开发阶段................
+A single-binary Linux panel for the local Docker engine: containers, images, networks, volumes, Compose, files, and an OpenResty gateway. The web UI is embedded in the binary.
 
-#### Software Architecture
-Software architecture description
+Use an x86-64 or ARM64 server. The suggested panel port is `5612`. Leave `80` and `443` for the OpenResty gateway, and allow the panel port in the cloud security group. Open `http://SERVER:5612/` after installation.
 
-#### Installation
+Compose needs the `docker compose` plugin. The release archive and the push-from-dev-machine flow install Docker only when it is missing.
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+## Install on Linux
 
-#### Instructions
+Run as root. Pick one method.
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+### Release archive
 
-#### Contribution
+Download the archive for the release tag (`VER`, for example `0.5.98`) from the [releases](https://gitee.com/vshang/litepanel/releases) page. Use `amd64` or `arm64` to match the server.
 
-1.  Fork the repository
-2.  Create Feat_xxx branch
-3.  Commit your code
-4.  Create Pull Request
+```bash
+VER=0.5.98
+cd /tmp
+curl -fL -O "https://gitee.com/vshang/litepanel/releases/download/${VER}/SHA256SUMS"
+curl -fL -O "https://gitee.com/vshang/litepanel/releases/download/${VER}/litepanel-${VER}-linux-amd64.tar.gz"
+grep "  litepanel-${VER}-linux-amd64.tar.gz$" SHA256SUMS | sha256sum -c -
+tar -xzf "litepanel-${VER}-linux-amd64.tar.gz"
+cd "litepanel-${VER}-linux-amd64"
+export LP_REMOTE=/usr/local/bin/litepanel
+export LP_SERVICE=litepanel
+export LP_HEALTH=http://127.0.0.1:5612/api/health
+export LP_DATA=/var/lib/litepanel
+export LP_ENV=/etc/litepanel.env
+export LP_ADDR=:5612
+export LP_PANEL_USER=admin
+export LP_PANEL_PASSWORD='at-least-6-chars'
+export LP_MODE=auto
+export LP_MIRROR=tencent
+export LP_TMP="$PWD/litepanel"
+bash bootstrap.sh </dev/null
+```
 
+Continue only after `sha256sum` prints `OK`. `LP_MIRROR` is used only when Docker is not installed yet (`tencent`, `aliyun`, or `none`).
 
-#### Gitee Feature
+`LP_MODE=auto` installs when the panel is absent, and only replaces the binary when the `litepanel` service already exists. For an upgrade, `LP_REMOTE` must be the existing `ExecStart` path. The port, account, password, and data directory stay as they are.
 
-1.  You can use Readme\_XXX.md to support different languages, such as Readme\_en.md, Readme\_zh.md
-2.  Gitee blog [blog.gitee.com](https://blog.gitee.com)
-3.  Explore open source project [https://gitee.com/explore](https://gitee.com/explore)
-4.  The most valuable open source project [GVP](https://gitee.com/gvp)
-5.  The manual of Gitee [https://gitee.com/help](https://gitee.com/help)
-6.  The most popular members  [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+### Push from a development machine
+
+Build on a machine with Go 1.26 and install over SSH. The server does not need Go.
+
+```bash
+cp .env.example .env
+```
+
+Fill in the server address, SSH account, SSH password, and panel password. Do not commit `.env`. A new server needs `DEPLOY_PANEL_PASSWORD` of at least 6 characters. `DEPLOY_MODE=auto` upgrades an existing panel and installs only on a new machine.
+
+| Variable | Purpose |
+| --- | --- |
+| `DEPLOY_REMOTE` | Panel binary path on the server |
+| `DEPLOY_DATA` | Data directory |
+| `DEPLOY_ENV_FILE` | Environment file, `/etc/litepanel.env` by default |
+| `DEPLOY_PANEL_PORT` | Port for a new install, `5612` by default |
+| `DEPLOY_ARCH` | `amd64` or `arm64` |
+| `DEPLOY_DOCKER_MIRROR` | Used only for a new install without Docker: `tencent`, `aliyun`, or `none` |
+
+From the repository root:
+
+```bash
+go run ./cmd/deployupload
+```
+
+### Manual install
+
+Use this when Docker is already installed and you want to choose the paths yourself. Take `litepanel` from a release archive, or build it on Linux:
+
+```bash
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o litepanel ./cmd/panel
+install -m 755 litepanel /usr/local/bin/litepanel
+mkdir -p /var/lib/litepanel
+```
+
+Write `/etc/litepanel.env` and set its mode to `600`:
+
+```bash
+PANEL_ADDR=:5612
+PANEL_DATA=/var/lib/litepanel
+PANEL_USER=admin
+PANEL_PASSWORD=at-least-6-chars
+```
+
+Install a systemd unit whose `ExecStart` is that binary. `deploy/litepanel.service` is a sample; change the path to match the install location.
+
+```ini
+[Unit]
+Description=LitePanel Docker control panel
+After=network-online.target docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/litepanel
+EnvironmentFile=-/etc/litepanel.env
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+systemctl daemon-reload
+systemctl enable --now litepanel
+```
+
+If `PANEL_PASSWORD` is empty, the first start creates user `admin` and writes a random password to `initial-password` in the data directory. Change it after login.
+
+## Upgrade
+
+Run the release archive or the development-machine push again with `auto` or `upgrade`. An upgrade replaces the panel binary and pauses the panel briefly. Running containers keep running.
+
+After a build that includes the update button is installed, a newer release can also be applied from the Overview page.
+
+## Local development
+
+```bash
+go run ./cmd/panel
+```
+
+Go 1.26 is required. The default address is `:8080`. The first start creates user `admin`. With an empty `PANEL_PASSWORD`, the random password is stored in `data/initial-password`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PANEL_ADDR` | `:8080` | Listen address |
+| `PANEL_DATA` | `data` | Database, keys, and Compose files |
+| `PANEL_USER` | `admin` | First username |
+| `PANEL_PASSWORD` | empty | Password for the first user, at least 6 characters |
+
+Build release archives:
+
+```bash
+go run ./cmd/release
+```
+
+This removes the previous archives in `dist` and rebuilds the amd64 archive, the arm64 archive, and `SHA256SUMS` for the version in `internal/version/version.go`.
