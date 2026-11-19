@@ -38,7 +38,7 @@ bash bootstrap.sh </dev/null
 
 `sha256sum` 显示 `OK` 后再解压。`LP_PANEL_PASSWORD` 至少 6 位。`LP_MIRROR` 只在这台机器还没有 Docker 时使用，可改为 `aliyun` 或 `none`。
 
-`LP_MODE=auto`：没有面板就安装，已有 `litepanel` 服务就只替换程序。升级时 `LP_REMOTE` 必须和现有 systemd 单元里的 `ExecStart` 一致，端口、账号、密码和数据目录会保留。
+`LP_MODE=auto`：没有面板就安装，已有 `litepanel` 服务就只替换程序。升级只替换程序，端口、账号、密码和数据目录会保留。请始终使用固定路径 `/usr/local/bin/litepanel` 与 `/var/lib/litepanel`。
 
 ### 从开发机推送
 
@@ -48,16 +48,27 @@ bash bootstrap.sh </dev/null
 cp .env.example .env
 ```
 
-填写 `.env` 里的服务器地址、SSH 用户、SSH 密码和面板密码。`.env` 不要提交。新机器的 `DEPLOY_PANEL_PASSWORD` 至少 6 位。`DEPLOY_MODE=auto` 会在服务器已有面板时只升级，新机器才安装。可改的路径：
+填写 `.env` 里的服务器地址、SSH 用户、SSH 密码和面板密码。`.env` 不要提交。新机器的 `DEPLOY_PANEL_PASSWORD` 至少 6 位。`DEPLOY_MODE=auto` 会在服务器已有面板时只升级，新机器才安装。
+
+所有发布方式共用固定安装布局，**.env 不能改路径**：
+
+| 项 | 固定值 |
+| --- | --- |
+| 程序 | `/usr/local/bin/litepanel` |
+| 数据 | `/var/lib/litepanel` |
+| 环境文件 | `/etc/litepanel.env` |
+| 服务名 | `litepanel` |
+
+`.env` 里可改的只有连接与新装参数：
 
 | 变量 | 作用 |
 | --- | --- |
-| `DEPLOY_REMOTE` | 服务器上的面板程序路径 |
-| `DEPLOY_DATA` | 数据目录 |
-| `DEPLOY_ENV_FILE` | 环境文件，默认 `/etc/litepanel.env` |
-| `DEPLOY_PANEL_PORT` | 新装时的监听端口，默认 `5612` |
+| `DEPLOY_HOST` / `DEPLOY_PORT` / `DEPLOY_USER` / `DEPLOY_PASSWORD` | SSH |
+| `DEPLOY_PANEL_PORT` | 新装监听端口，默认 `5612` |
+| `DEPLOY_PANEL_USER` / `DEPLOY_PANEL_PASSWORD` | 新装账号（升级不改） |
+| `DEPLOY_MODE` | `auto` / `install` / `upgrade` |
 | `DEPLOY_ARCH` | `amd64` 或 `arm64` |
-| `DEPLOY_DOCKER_MIRROR` | 仅新装且没有 Docker 时使用：`tencent`、`aliyun` 或 `none` |
+| `DEPLOY_DOCKER_MIRROR` | 仅新装且没有 Docker 时：`tencent`、`aliyun` 或 `none` |
 
 然后在仓库根目录执行：
 
@@ -67,7 +78,7 @@ go run ./cmd/deployupload
 
 ### 手工安装
 
-适合自己指定程序位置，并且服务器上已经装好 Docker。二进制可以来自发行包里的 `litepanel`，也可以在 Linux 上自行编译：
+适合服务器上已经装好 Docker、自己装面板时使用。路径必须与上面固定布局一致，不要改到别的目录。二进制可以来自发行包里的 `litepanel`，也可以在 Linux 上自行编译：
 
 ```bash
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o litepanel ./cmd/panel
@@ -75,7 +86,7 @@ install -m 755 litepanel /usr/local/bin/litepanel
 mkdir -p /var/lib/litepanel
 ```
 
-写入 `/etc/litepanel.env`，权限设为 `600`：
+写入 `/etc/litepanel.env`，权限设为 `600`。`PANEL_DATA` 固定为 `/var/lib/litepanel`；可改的是监听端口和首次账号密码：
 
 ```bash
 PANEL_ADDR=:5612
@@ -84,7 +95,7 @@ PANEL_USER=admin
 PANEL_PASSWORD=至少6位
 ```
 
-注册 systemd 服务。`ExecStart` 要写成上面安装的程序路径。仓库里的 `deploy/litepanel.service` 是一份样例，路径需要按实际安装位置修改。
+注册 systemd 服务，可直接用仓库里的 `deploy/litepanel.service`（`ExecStart` 已是固定路径）。
 
 ```ini
 [Unit]

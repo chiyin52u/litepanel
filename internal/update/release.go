@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"remotecontrol/internal/panelpath"
 )
 
 const (
@@ -194,7 +196,7 @@ func Script(version, arch, remote, envFile, service string) (string, error) {
 	b.WriteString("if [[ -f " + shellQuote(envFile) + " ]]; then\n")
 	b.WriteString("  LP_DATA=\"$(grep -E '^PANEL_DATA=' " + shellQuote(envFile) + " | head -1 | cut -d= -f2- | tr -d '\"' | tr -d \"'\")\"\n")
 	b.WriteString("fi\n")
-	b.WriteString("LP_DATA=\"${LP_DATA:-/var/lib/litepanel}\"\n")
+	b.WriteString("LP_DATA=\"${LP_DATA:-" + panelpath.DataDir + "}\"\n")
 	b.WriteString("export LP_REMOTE=" + shellQuote(remote) + "\n")
 	b.WriteString("export LP_SERVICE=" + shellQuote(service) + "\n")
 	b.WriteString("export LP_ENV=" + shellQuote(envFile) + "\n")

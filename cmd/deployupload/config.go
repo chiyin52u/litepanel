@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
+
+	"remotecontrol/internal/panelpath"
 
 	"golang.org/x/term"
 )
@@ -37,8 +38,6 @@ type config struct {
 	PanelAddr     string
 }
 
-var absPathRe = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
-
 func loadConfig(args []string) (config, error) {
 	fs := flag.NewFlagSet("deployupload", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -47,10 +46,6 @@ func loadConfig(args []string) (config, error) {
 	port := fs.Int("port", 0, "SSH 端口（覆盖 DEPLOY_PORT）")
 	user := fs.String("user", "", "SSH 用户（覆盖 DEPLOY_USER）")
 	password := fs.String("password", "", "SSH 密码（覆盖 DEPLOY_PASSWORD）")
-	remote := fs.String("remote", "", "远端二进制路径")
-	dataDir := fs.String("data", "", "远端数据目录")
-	envFile := fs.String("env-file", "", "远端环境文件")
-	service := fs.String("service", "", "systemd 服务名")
 	panelPort := fs.Int("panel-port", 0, "新装面板端口")
 	panelUser := fs.String("panel-user", "", "新装面板用户")
 	panelPassword := fs.String("panel-password", "", "新装面板密码")
@@ -76,11 +71,12 @@ func loadConfig(args []string) (config, error) {
 	cfg.Port = pickInt(*port, dotenv["DEPLOY_PORT"], 22)
 	cfg.User = pick(*user, dotenv["DEPLOY_USER"], "")
 	cfg.Password = pick(*password, dotenv["DEPLOY_PASSWORD"], "")
-	cfg.RemotePath = pick(*remote, dotenv["DEPLOY_REMOTE"], "/home/cyAdmin/litepanel")
-	cfg.DataDir = pick(*dataDir, dotenv["DEPLOY_DATA"], "/home/cyAdmin/data")
-	cfg.EnvFile = pick(*envFile, dotenv["DEPLOY_ENV_FILE"], "/etc/litepanel.env")
-	cfg.Service = pick(*service, dotenv["DEPLOY_SERVICE"], "litepanel")
-	cfg.PanelPort = pickInt(*panelPort, dotenv["DEPLOY_PANEL_PORT"], 5612)
+	// 安装布局固定，不读 .env / 参数，避免多种发布方式路径漂移。
+	cfg.RemotePath = panelpath.Binary
+	cfg.DataDir = panelpath.DataDir
+	cfg.EnvFile = panelpath.EnvFile
+	cfg.Service = panelpath.Service
+	cfg.PanelPort = pickInt(*panelPort, dotenv["DEPLOY_PANEL_PORT"], panelpath.DefaultPort)
 	cfg.PanelUser = pick(*panelUser, dotenv["DEPLOY_PANEL_USER"], "admin")
 	cfg.PanelPassword = pick(*panelPassword, dotenv["DEPLOY_PANEL_PASSWORD"], "")
 	cfg.Mode = pick(*mode, dotenv["DEPLOY_MODE"], "auto")
@@ -125,20 +121,6 @@ func loadConfig(args []string) (config, error) {
 	}
 	if cfg.Mode != "auto" && cfg.Mode != "install" && cfg.Mode != "upgrade" {
 		return config{}, fmt.Errorf("Mode 只能是 auto / install / upgrade")
-	}
-	for _, item := range []struct {
-		name, value string
-	}{
-		{"远程路径", cfg.RemotePath},
-		{"数据目录", cfg.DataDir},
-		{"环境文件路径", cfg.EnvFile},
-	} {
-		if !absPathRe.MatchString(item.value) || strings.Contains(item.value, "..") {
-			return config{}, fmt.Errorf("%s不合法", item.name)
-		}
-	}
-	if !regexp.MustCompile(`^[A-Za-z0-9_.-]+$`).MatchString(cfg.Service) {
-		return config{}, fmt.Errorf("服务名不合法")
 	}
 	if cfg.PanelPort < 1 || cfg.PanelPort > 65535 {
 		return config{}, fmt.Errorf("面板端口不合法")

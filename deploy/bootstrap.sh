@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# LitePanel 远端安装/升级（由 cmd/deployupload 上传执行）
+# LitePanel 远端安装/升级（发行包 / deployupload / 在线更新共用）
+# 固定布局（与 internal/panelpath 一致，不要各写一套）:
+#   LP_REMOTE=/usr/local/bin/litepanel
+#   LP_DATA=/var/lib/litepanel
+#   LP_ENV=/etc/litepanel.env
+#   LP_SERVICE=litepanel
 # 需要预先 export: LP_REMOTE LP_SERVICE LP_HEALTH LP_DATA LP_ENV LP_ADDR
 # 首次安装还需要: LP_PANEL_USER LP_PANEL_PASSWORD
 # 可选: LP_MODE=auto|install|upgrade  LP_MIRROR=tencent|aliyun|none
@@ -429,6 +434,8 @@ ensure_firewall() {
 }
 
 install_binary() {
+  # 升级时也可能缺目录（例如家目录被删、仅残留 systemd 单元）
+  sudo_run mkdir -p "$(dirname "$REMOTE")"
   sudo_run install -o root -g root -m 755 "$TMP" "$REMOTE.new"
   rm -f "$TMP"
   if [[ -f "$REMOTE" ]]; then

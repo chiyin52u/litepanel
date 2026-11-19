@@ -5,7 +5,7 @@ Wants=docker.service
 
 [Service]
 Type=simple
-ExecStart=/home/cyAdmin/litepanel
+ExecStart=/usr/local/bin/litepanel
 EnvironmentFile=-/etc/litepanel.env
 Restart=on-failure
 RestartSec=3

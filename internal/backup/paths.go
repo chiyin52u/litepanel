@@ -7,6 +7,7 @@ import (
 
 	"remotecontrol/internal/databases"
 	"remotecontrol/internal/gateway"
+	"remotecontrol/internal/panelpath"
 )
 
 type Paths struct {
@@ -20,7 +21,7 @@ type Paths struct {
 func DefaultPaths(dataDir string) Paths {
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" {
-		dataDir = "/home/cyAdmin/data"
+		dataDir = panelpath.DataDir
 	}
 	if abs, err := filepath.Abs(dataDir); err == nil {
 		dataDir = abs

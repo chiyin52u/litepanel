@@ -4,6 +4,7 @@
 //	go build -o bin/deployupload.exe ./cmd/deployupload && .\bin\deployupload.exe
 //
 // Reads .env in the repo root (see .env.example). Flags override .env values.
+// Install paths are fixed in internal/panelpath (not configurable via .env).
 package main
 
 import (

@@ -38,7 +38,7 @@ bash bootstrap.sh </dev/null
 
 Continue only after `sha256sum` prints `OK`. `LP_MIRROR` is used only when Docker is not installed yet (`tencent`, `aliyun`, or `none`).
 
-`LP_MODE=auto` installs when the panel is absent, and only replaces the binary when the `litepanel` service already exists. For an upgrade, `LP_REMOTE` must be the existing `ExecStart` path. The port, account, password, and data directory stay as they are.
+`LP_MODE=auto` installs when the panel is absent, and only replaces the binary when the `litepanel` service already exists. An upgrade replaces the binary only; port, account, password, and data directory stay as they are. Always use the fixed paths `/usr/local/bin/litepanel` and `/var/lib/litepanel`.
 
 ### Push from a development machine
 
@@ -50,14 +50,25 @@ cp .env.example .env
 
 Fill in the server address, SSH account, SSH password, and panel password. Do not commit `.env`. A new server needs `DEPLOY_PANEL_PASSWORD` of at least 6 characters. `DEPLOY_MODE=auto` upgrades an existing panel and installs only on a new machine.
 
+All install methods share one fixed layout. **Do not change paths via `.env`:**
+
+| Item | Fixed path |
+| --- | --- |
+| Binary | `/usr/local/bin/litepanel` |
+| Data | `/var/lib/litepanel` |
+| Env file | `/etc/litepanel.env` |
+| Service | `litepanel` |
+
+`.env` only configures connection and new-install options:
+
 | Variable | Purpose |
 | --- | --- |
-| `DEPLOY_REMOTE` | Panel binary path on the server |
-| `DEPLOY_DATA` | Data directory |
-| `DEPLOY_ENV_FILE` | Environment file, `/etc/litepanel.env` by default |
-| `DEPLOY_PANEL_PORT` | Port for a new install, `5612` by default |
+| `DEPLOY_HOST` / `DEPLOY_PORT` / `DEPLOY_USER` / `DEPLOY_PASSWORD` | SSH |
+| `DEPLOY_PANEL_PORT` | New-install listen port, default `5612` |
+| `DEPLOY_PANEL_USER` / `DEPLOY_PANEL_PASSWORD` | New-install account (not changed on upgrade) |
+| `DEPLOY_MODE` | `auto` / `install` / `upgrade` |
 | `DEPLOY_ARCH` | `amd64` or `arm64` |
-| `DEPLOY_DOCKER_MIRROR` | Used only for a new install without Docker: `tencent`, `aliyun`, or `none` |
+| `DEPLOY_DOCKER_MIRROR` | New install without Docker only: `tencent`, `aliyun`, or `none` |
 
 From the repository root:
 
@@ -67,7 +78,7 @@ go run ./cmd/deployupload
 
 ### Manual install
 
-Use this when Docker is already installed and you want to choose the paths yourself. Take `litepanel` from a release archive, or build it on Linux:
+Use this when Docker is already installed. Paths must match the fixed layout above. Take `litepanel` from a release archive, or build it on Linux:
 
 ```bash
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o litepanel ./cmd/panel
@@ -75,7 +86,7 @@ install -m 755 litepanel /usr/local/bin/litepanel
 mkdir -p /var/lib/litepanel
 ```
 
-Write `/etc/litepanel.env` and set its mode to `600`:
+Write `/etc/litepanel.env` and set its mode to `600`. Keep `PANEL_DATA=/var/lib/litepanel`. You may change the listen port and first-time account password:
 
 ```bash
 PANEL_ADDR=:5612
@@ -84,7 +95,7 @@ PANEL_USER=admin
 PANEL_PASSWORD=at-least-6-chars
 ```
 
-Install a systemd unit whose `ExecStart` is that binary. `deploy/litepanel.service` is a sample; change the path to match the install location.
+Install the unit from `deploy/litepanel.service` (`ExecStart` already uses the fixed path).
 
 ```ini
 [Unit]

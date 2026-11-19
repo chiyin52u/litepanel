@@ -59,10 +59,10 @@ func TestParseReleaseIgnoresDownloadURL(t *testing.T) {
 func TestParseUnitAndCgroup(t *testing.T) {
 	remote, envFile, err := ParseUnit(`
 [Service]
-ExecStart=/home/cyAdmin/litepanel
+ExecStart=/usr/local/bin/litepanel
 EnvironmentFile=-/etc/litepanel.env
 `)
-	if err != nil || remote != "/home/cyAdmin/litepanel" || envFile != "/etc/litepanel.env" {
+	if err != nil || remote != "/usr/local/bin/litepanel" || envFile != "/etc/litepanel.env" {
 		t.Fatalf("%s %s %v", remote, envFile, err)
 	}
 	if _, _, err := ParseUnit("ExecStart=/tmp/../litepanel\nEnvironmentFile=/etc/litepanel.env\n"); err == nil {
@@ -75,13 +75,13 @@ EnvironmentFile=-/etc/litepanel.env
 }
 
 func TestScriptUpgradeOnly(t *testing.T) {
-	script, err := Script("0.5.99", "amd64", "/home/cyAdmin/litepanel", "/etc/litepanel.env", "litepanel")
+	script, err := Script("0.5.99", "amd64", "/usr/local/bin/litepanel", "/etc/litepanel.env", "litepanel")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
 		"LP_MODE=upgrade",
-		"LP_REMOTE='/home/cyAdmin/litepanel'",
+		"LP_REMOTE='/usr/local/bin/litepanel'",
 		"sha256sum -c -",
 		"https://gitee.com/vshang/litepanel/releases/download/0.5.99",
 		"bash \"$DIR/bootstrap.sh\" </dev/null",
