@@ -41,7 +41,7 @@ type Settings struct {
 
 func DefaultSettings() Settings {
 	return Settings{
-		Image: DefaultImage, Restart: "always", NetworkMode: "litepanel",
+		Image: DefaultImage, Restart: "unless-stopped", NetworkMode: "litepanel",
 		WorkerProcesses: "auto", WorkerConnections: 5120, WorkerRlimitNofile: 51200,
 		ClientMaxBody: "50m", ClientHeaderBuffer: "32k",
 		KeepaliveTimeout: 60, KeepaliveRequests: 5000, ServerNamesHashBucket: 512,
@@ -63,7 +63,7 @@ func (s *Settings) Normalize() {
 		s.Image = DefaultImage
 	}
 	if s.Restart == "" {
-		s.Restart = "always"
+		s.Restart = "unless-stopped"
 	}
 	switch s.NetworkMode {
 	case "", "host", "bridge":

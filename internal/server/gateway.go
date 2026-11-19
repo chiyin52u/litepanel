@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -14,6 +15,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+func noteGateway(c *gin.Context, action, name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "-"
+	}
+	log.Printf("网关: 用户 %s %s %s", username(c), action, name)
+}
 
 func (a *API) gatewayPage(c *gin.Context) {
 	mgr := gatewayManager()
@@ -117,6 +126,7 @@ func (a *API) gatewayCreate(c *gin.Context) {
 		c.JSON(status, gin.H{"error": err.Error(), "output": out})
 		return
 	}
+	noteGateway(c, "创建", req.ServerName)
 	if !req.ACME {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 		return
@@ -228,6 +238,7 @@ func (a *API) gatewaySave(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "output": out})
 		return
 	}
+	noteGateway(c, "保存", name)
 	if !req.ACME {
 		a.gatewayFinish(c)
 		return
@@ -259,6 +270,7 @@ func (a *API) gatewaySaveRaw(c *gin.Context, mgr *gateway.Manager, name, content
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "output": out})
 		return
 	}
+	noteGateway(c, "保存原文", name)
 	a.gatewayFinish(c)
 }
 
@@ -282,6 +294,11 @@ func (a *API) gatewayToggle(c *gin.Context, enabled bool) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "output": out})
 		return
 	}
+	if enabled {
+		noteGateway(c, "启用", name)
+	} else {
+		noteGateway(c, "停用", name)
+	}
 	a.gatewayFinish(c)
 }
 
@@ -302,6 +319,7 @@ func (a *API) gatewayDelete(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "output": out})
 		return
 	}
+	noteGateway(c, "删除", name)
 	a.gatewayFinish(c)
 }
 

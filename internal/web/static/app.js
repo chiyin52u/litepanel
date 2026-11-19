@@ -885,9 +885,11 @@ async function pageOverview(soft) {
   const h = data.host || {};
   const d = data.docker || {};
   setDockerPill(d);
+  const certWarn = certAlertsHTML(data.certAlerts || []);
   $("#content").innerHTML = `
     <div class="overview">
       ${h.os === "windows" ? '<p class="hint">当前进程跑在 Windows 上，适合开发调试。正式使用请部署到 Linux 主机。</p>' : ""}
+      ${certWarn}
       <header class="overview-hero panel">
         <div class="overview-hero-main">
           <div class="overview-kicker"><i class="bi bi-hdd-rack"></i> 主机概览</div>
@@ -3529,7 +3531,7 @@ async function pageGateway() {
         `)}
       </td>
     </tr>`).join("") || emptyCell(8, "还没有站点或转发", "bi-signpost-split")}</tbody></table></div>
-    <p class="hint">${status.installed ? "静态网站、反向代理和 TCP/UDP 转发都会先检查 OpenResty 配置，通过后才重载。" : "尚未安装 OpenResty。安装会拉取官方镜像，按当前默认配置创建目录并启动容器。"}免费证书要求域名已经解析到本机，并且公网可以访问 80 端口。已有的 www.xhxqc.com 只在你点击操作时才会改动。</p>`;
+    <p class="hint">${status.installed ? "静态网站、反向代理和 TCP/UDP 转发都会先检查 OpenResty 配置，通过后才重载。" : "尚未安装 OpenResty。安装会拉取官方镜像，按当前默认配置创建目录并启动容器。"}免费证书要求域名已经解析到本机，并且公网可以访问 80 端口。非本面板管理的站点配置，只有在你主动操作时才会改动。</p>`;
   if ($("#or-install")) bindBusy($("#or-install"), () => installOpenResty());
   if ($("#or-settings")) bindBusy($("#or-settings"), () => openOpenRestySettings());
   $("#reload").onclick = async () => {
@@ -3588,8 +3590,8 @@ async function openOpenRestySettings() {
       html: `<p class="hint wide">加入统一网络 litepanel。80 / 443 固定发布到宿主机。反代用容器名，IP 变化不用改配置。改镜像、重启策略或端口会重建容器，站点文件不动。日常改站点用「重载」即可，不要频繁重启容器。</p>
         <label class="wide">镜像<input id="or-image" value="${esc(s.image || "")}"></label>
         <label>重启策略<select id="or-restart">
-          <option value="always">总是重启</option>
           <option value="unless-stopped">除非手动停止</option>
+          <option value="always">总是重启</option>
           <option value="on-failure">失败时重启</option>
           <option value="no">不自动重启</option>
         </select></label>
@@ -3630,7 +3632,7 @@ async function openOpenRestySettings() {
         </div>`,
     },
   ], "or-form"), foot, true);
-  $("#or-restart").value = s.restart || "always";
+  $("#or-restart").value = s.restart || "unless-stopped";
   bindFormNav("or-form");
   $("#m-cancel").onclick = closeModal;
   bindBusy($("#m-save"), () => saveOpenRestySettings());
@@ -3686,6 +3688,16 @@ function certExpireCell(iso) {
   if (end < Date.now()) return `<span class="pill bad">${esc(text)}</span>`;
   if (end - Date.now() < 30 * 24 * 60 * 60 * 1000) return `<span class="pill pause">${esc(text)}</span>`;
   return esc(text);
+}
+
+function certAlertsHTML(items) {
+  if (!items || !items.length) return "";
+  const lines = items.map((item) => {
+    const when = item.expire ? fmtDay(item.expire) : "—";
+    const tag = item.level === "expired" ? "已过期" : "即将到期";
+    return `${esc(item.name || "站点")}（${tag} ${esc(when)}）`;
+  });
+  return `<div class="banner warn"><i class="bi bi-shield-exclamation"></i> 网关证书提醒：${lines.join("、")}。<a href="#/gateway">去网关处理</a></div>`;
 }
 
 function gatewayKind(kind) {
@@ -4281,8 +4293,8 @@ function gwPages(kind, site) {
     <p class="hint wide">两项都留空时不启用登录。修改时密码留空则保持原密码。</p>
     <label class="wide">允许来源<textarea id="gw-allow" class="code" spellcheck="false" placeholder="10.0.0.0/8 192.168.1.10"></textarea></label>
     <p class="hint wide">留空表示所有来源。可以写 IP 或网段，用空格或换行分开。</p>`;
-  const extra = `<label class="wide">附加配置<textarea id="gw-extra" class="code" spellcheck="false" placeholder="add_header X-Test ok;"></textarea></label>
-    <p class="hint wide">写在这个站点里面，保存前会检查配置。不要再写 server。</p>`;
+  const extra = `<label class="wide">附加配置（专家）<textarea id="gw-extra" class="code" spellcheck="false" placeholder="add_header X-Test ok;"></textarea></label>
+    <p class="hint wide">写入当前站点块，保存前会校验。禁止 include、location、proxy_pass、root、lua 等危险指令；可用 add_header、rewrite、return 等。</p>`;
   if (stream) {
     return [
       { id: "base", icon: "bi-sliders", label: "基本", html: basic },

@@ -332,6 +332,30 @@ func TestAdvancedProxy(t *testing.T) {
 	if _, err := m.Create(Spec{ServerName: "bad.example", Upstream: "http://10.0.0.1:80", Options: &Options{Extra: "}"}}); err == nil {
 		t.Fatal("broken snippet accepted")
 	}
+	info, err := os.Stat(filepath.Join(dir, "app.example.com.auth"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("auth file mode %#o", info.Mode().Perm())
+	}
+}
+
+func TestCleanExtraRejectsDangerous(t *testing.T) {
+	if _, err := cleanExtra(`add_header X-Test "ok";`); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{
+		`include /etc/nginx/evil.conf;`,
+		`proxy_pass http://evil;`,
+		`lua_shared_dict x 1m;`,
+		`location / { return 200; }`,
+		`root /tmp;`,
+	} {
+		if _, err := cleanExtra(raw); err == nil {
+			t.Fatalf("accepted %q", raw)
+		}
+	}
 }
 
 func TestAdvancedStaticAndStream(t *testing.T) {

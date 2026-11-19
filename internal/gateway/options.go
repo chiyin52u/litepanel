@@ -258,7 +258,7 @@ func (m *Manager) writeAuth(name string, opt Options) error {
 		}
 		return nil
 	}
-	return os.WriteFile(path, []byte(opt.AuthUser+":"+opt.AuthHash+"\n"), 0o644)
+	return os.WriteFile(path, []byte(opt.AuthUser+":"+opt.AuthHash+"\n"), 0o600)
 }
 
 func (m *Manager) removeAuth(name string) {
@@ -351,6 +351,17 @@ func cleanAllow(raw string) (string, error) {
 	return strings.Join(fields, " "), nil
 }
 
+var (
+	extraBannedExact = map[string]struct{}{
+		"include": {}, "load_module": {}, "perl": {}, "perl_require": {}, "perl_modules": {},
+		"ssl_password_file": {}, "auth_jwt": {}, "auth_jwt_key_file": {},
+		"proxy_pass": {}, "grpc_pass": {}, "fastcgi_pass": {}, "uwsgi_pass": {}, "scgi_pass": {},
+		"root": {}, "alias": {}, "try_files": {},
+		"listen": {}, "server_name": {}, "ssl_certificate": {}, "ssl_certificate_key": {},
+	}
+	extraBannedPrefix = []string{"lua_", "js_", "wasm_", "content_by_", "access_by_", "rewrite_by_", "header_filter_by_", "body_filter_by_", "log_by_", "init_by_", "set_by_"}
+)
+
 func cleanExtra(raw string) (string, error) {
 	raw = strings.ReplaceAll(raw, "\r\n", "\n")
 	raw = strings.TrimSpace(raw)
@@ -370,8 +381,19 @@ func cleanExtra(raw string) (string, error) {
 			continue
 		}
 		plain := unquoted(trim)
-		if strings.Contains(strings.ToLower(plain), "server") && strings.Contains(plain, "{") {
-			return "", errors.New("附加配置不能再写 server")
+		lower := strings.ToLower(plain)
+		if (strings.Contains(lower, "server") || strings.Contains(lower, "http") || strings.Contains(lower, "stream") || strings.Contains(lower, "events") || strings.Contains(lower, "location")) && strings.Contains(plain, "{") {
+			return "", errors.New("附加配置不能再写 server / location 等块")
+		}
+		if dir := extraDirective(plain); dir != "" {
+			if _, bad := extraBannedExact[dir]; bad {
+				return "", fmt.Errorf("附加配置不允许使用 %s", dir)
+			}
+			for _, prefix := range extraBannedPrefix {
+				if strings.HasPrefix(dir, prefix) {
+					return "", fmt.Errorf("附加配置不允许使用 %s", dir)
+				}
+			}
 		}
 		depth += braceDelta(plain)
 		if depth < 0 {
@@ -382,6 +404,15 @@ func cleanExtra(raw string) (string, error) {
 		return "", errors.New("附加配置的括号不匹配")
 	}
 	return raw, nil
+}
+
+func extraDirective(plain string) string {
+	fields := strings.Fields(strings.TrimSpace(plain))
+	if len(fields) == 0 {
+		return ""
+	}
+	name := strings.ToLower(fields[0])
+	return strings.TrimSuffix(name, ";")
 }
 
 func unquoted(line string) string {
