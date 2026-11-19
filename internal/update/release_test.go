@@ -86,6 +86,8 @@ func TestScriptUpgradeOnly(t *testing.T) {
 		"https://gitee.com/vshang/litepanel/releases/download/0.5.99",
 		"bash \"$DIR/bootstrap.sh\" </dev/null",
 		"LP_DATA=\"$(grep -E '^PANEL_DATA=' '/etc/litepanel.env'",
+		"rm -rf \"$WORKDIR\"",
+		"rm -f '/tmp/litepanel-self-update.sh'",
 	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("missing %s", want)
@@ -96,6 +98,10 @@ func TestScriptUpgradeOnly(t *testing.T) {
 	}
 	if _, err := Script("0.5.99", "amd64", "/tmp/../litepanel", "/etc/litepanel.env", "litepanel"); err == nil {
 		t.Fatal("bad path")
+	}
+	if err := exec.Command("bash", "-c", "exit 0").Run(); err != nil {
+		t.Log("skip bash -n: bash unavailable")
+		return
 	}
 	cmd := exec.Command("bash", "-n")
 	cmd.Stdin = strings.NewReader(script)

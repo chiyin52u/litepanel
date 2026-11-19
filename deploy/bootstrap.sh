@@ -495,6 +495,39 @@ wait_health() {
   log "健康检查通过: $HEALTH"
 }
 
+# 健康检查通过后再清 /tmp 安装残留；失败时保留便于排查。
+# 不删 /tmp/litepanel-self-update.log，便于面板查看更新日志。
+cleanup_install_tmp() {
+  log "清理 /tmp 安装临时文件"
+  local self="${BASH_SOURCE[0]:-}"
+  local selfdir=""
+  if [[ -n "$self" && "$self" == /* ]]; then
+    selfdir="$(cd "$(dirname "$self")" 2>/dev/null && pwd || true)"
+  fi
+  rm -f "$TMP" \
+    /tmp/litepanel.upload \
+    /tmp/litepanel.bootstrap.sh \
+    /tmp/litepanel-daemon-mirror.py \
+    /tmp/litepanel-daemon.json \
+    /tmp/litepanel-self-update.sh
+  rm -f /tmp/litepanel-*.tar.gz 2>/dev/null || true
+  local d
+  for d in /tmp/litepanel-update-* /tmp/litepanel-*-linux-*; do
+    [[ -e "$d" ]] || continue
+    if [[ -n "$selfdir" && "$d" == "$selfdir" ]]; then
+      continue
+    fi
+    rm -rf "$d"
+  done
+  # 最后再删自身所在解压目录 / 脚本，避免删到正在执行的文件
+  cd /tmp 2>/dev/null || cd /
+  if [[ -n "$selfdir" && "$selfdir" == /tmp/litepanel* ]]; then
+    rm -rf "$selfdir"
+  elif [[ "$self" == /tmp/litepanel.bootstrap.sh ]]; then
+    rm -f "$self"
+  fi
+}
+
 do_upgrade() {
   # 升级：只换二进制。不改端口、账号、密码、数据目录、环境文件；不重装/不升级 Docker。
   log "模式：升级（仅替换面板程序，配置一律保留）"
@@ -520,6 +553,7 @@ do_upgrade() {
     rollback
   fi
   wait_health
+  cleanup_install_tmp
   log "升级完成：未改动端口、密码与数据目录"
 }
 
@@ -541,6 +575,7 @@ do_install() {
     exit 1
   fi
   wait_health
+  cleanup_install_tmp
   log "安装完成：面板 $PANEL_ADDR ，数据目录 $DATA_DIR"
   log "请在云安全组放行端口 ${PANEL_ADDR##*:}"
 }

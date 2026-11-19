@@ -207,6 +207,8 @@ func Script(version, arch, remote, envFile, service string) (string, error) {
 	b.WriteString("export LP_MIRROR=tencent\n")
 	b.WriteString("export LP_TMP=\"$DIR/litepanel\"\n")
 	b.WriteString("bash \"$DIR/bootstrap.sh\" </dev/null\n")
+	b.WriteString("rm -rf \"$WORKDIR\"\n")
+	b.WriteString("rm -f " + shellQuote(scriptPath) + "\n")
 	return b.String(), nil
 }
 
