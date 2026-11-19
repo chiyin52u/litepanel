@@ -109,9 +109,17 @@ type fileClaims struct {
 }
 
 func (m *Manager) SignDownload(path string) (string, error) {
+	return m.signFileClaim("file", path)
+}
+
+func (m *Manager) SignImageExport(ref string) (string, error) {
+	return m.signFileClaim("image-export", ref)
+}
+
+func (m *Manager) signFileClaim(use, path string) (string, error) {
 	now := time.Now()
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, fileClaims{
-		Use:  "file",
+		Use:  use,
 		Path: path,
 		RegisteredClaims: jwt.RegisteredClaims{
 			IssuedAt:  jwt.NewNumericDate(now),
@@ -126,6 +134,14 @@ func (m *Manager) SignDownload(path string) (string, error) {
 }
 
 func (m *Manager) ParseDownload(raw string) (string, error) {
+	return m.parseFileClaim(raw, "file")
+}
+
+func (m *Manager) ParseImageExport(raw string) (string, error) {
+	return m.parseFileClaim(raw, "image-export")
+}
+
+func (m *Manager) parseFileClaim(raw, use string) (string, error) {
 	claims := &fileClaims{}
 	token, err := jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (any, error) {
 		if t.Method != jwt.SigningMethodHS256 {
@@ -133,7 +149,7 @@ func (m *Manager) ParseDownload(raw string) (string, error) {
 		}
 		return m.secret, nil
 	})
-	if err != nil || !token.Valid || claims.Use != "file" || claims.Path == "" {
+	if err != nil || !token.Valid || claims.Use != use || claims.Path == "" {
 		return "", errors.New("下载链接已失效")
 	}
 	return claims.Path, nil

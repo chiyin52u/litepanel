@@ -21,22 +21,27 @@ import (
 )
 
 type API struct {
-	store    *store.Store
-	auth     *auth.Manager
-	docker   *dockerx.Service
-	compose  *compose.Manager
-	dataDir  string
-	attempts map[string][]time.Time
-	tasks    *taskHub
-	terms    *termHub
-	mu       sync.Mutex
+	store        *store.Store
+	auth         *auth.Manager
+	docker       *dockerx.Service
+	compose      *compose.Manager
+	dataDir      string
+	attempts     map[string][]time.Time
+	tasks        *taskHub
+	terms        *termHub
+	registryAuth map[string]dockerx.RegistryAuth
+	mu           sync.Mutex
 }
 
 func New(st *store.Store, au *auth.Manager, dk *dockerx.Service, cp *compose.Manager, dataDir string) *gin.Engine {
 	if os.Getenv("PANEL_DEBUG") != "1" {
 		gin.SetMode(gin.ReleaseMode)
 	}
-	api := &API{store: st, auth: au, docker: dk, compose: cp, dataDir: dataDir, attempts: map[string][]time.Time{}, tasks: newTaskHub(), terms: &termHub{}}
+	api := &API{
+		store: st, auth: au, docker: dk, compose: cp, dataDir: dataDir,
+		attempts: map[string][]time.Time{}, tasks: newTaskHub(), terms: &termHub{},
+		registryAuth: map[string]dockerx.RegistryAuth{},
+	}
 	go api.renewCertificates()
 	r := gin.New()
 	r.MaxMultipartMemory = 32 << 20
@@ -47,6 +52,7 @@ func New(st *store.Store, au *auth.Manager, dk *dockerx.Service, cp *compose.Man
 	})
 	r.POST("/api/login", api.login)
 	r.GET("/api/files/raw", api.downloadRaw)
+	r.GET("/api/images/raw", api.exportImageRaw)
 	r.GET("/", serveFile("index.html"))
 	r.GET("/index.html", serveFile("index.html"))
 	r.GET("/app.js", serveFile("app.js"))
@@ -95,6 +101,11 @@ func New(st *store.Store, au *auth.Manager, dk *dockerx.Service, cp *compose.Man
 	authed.POST("/images/pull", api.pullImage)
 	authed.POST("/images/prune", api.pruneImages)
 	authed.POST("/images/remove", api.removeImage)
+	authed.POST("/images/export", api.exportImage)
+	authed.POST("/images/load", api.loadImage)
+	authed.POST("/images/tag", api.tagImage)
+	authed.POST("/images/login", api.registryLogin)
+	authed.POST("/images/push", api.pushImage)
 
 	authed.GET("/networks", api.listNetworks)
 	authed.POST("/networks", api.createNetwork)

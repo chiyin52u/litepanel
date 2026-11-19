@@ -2250,29 +2250,48 @@ async function pageImages(soft) {
   state.rows = rows;
   if (!soft || !$("#c-body")) {
     $("#content").innerHTML = toolbar("搜索镜像", "拉取镜像") + `
-      <p class="hint">右键镜像可删除。清理会删除没有被容器使用的镜像，包括没有标签的镜像。正在使用的镜像会保留。</p>
+      <p class="hint">可拉取、导入、导出镜像；登录仓库后可将镜像推送到自定义仓库。右键或「更多」里操作。清理会删除未被容器使用的镜像。</p>
       <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
-        <th>标签</th><th>ID</th><th>大小</th><th>创建时间</th><th>容器</th>
+        <th>标签</th><th>ID</th><th>大小</th><th>创建时间</th><th>容器</th><th></th>
       </tr></thead><tbody id="c-body"></tbody></table></div>`;
-    $("#create").insertAdjacentHTML("beforebegin", `<button type="button" class="btn btn-outline-secondary" id="prune-images"><i class="bi bi-trash3"></i> 清理未使用</button>`);
+    $("#create").insertAdjacentHTML("beforebegin", `
+      <button type="button" class="btn btn-outline-secondary" id="import-image"><i class="bi bi-upload"></i> 导入</button>
+      <button type="button" class="btn btn-outline-secondary" id="registry-login"><i class="bi bi-key"></i> 仓库登录</button>
+      <button type="button" class="btn btn-outline-secondary" id="prune-images"><i class="bi bi-trash3"></i> 清理未使用</button>`);
     $("#reload").onclick = () => pageImages(false);
     bindBusy($("#prune-images"), () => pruneImages());
+    bindBusy($("#import-image"), () => openImportImage());
+    bindBusy($("#registry-login"), () => openRegistryLogin());
     bindBusy($("#create"), () => openPull());
     $("#c-table").oncontextmenu = onImageContextMenu;
+    $("#c-table").onclick = onImageClick;
     $("#q").oninput = () => paintImages();
   }
   hideCtxMenu();
   paintImages();
 }
 
+function imagePrimaryRef(row) {
+  const tags = (row.tags || []).filter((tag) => tag && tag !== "<none>");
+  return tags[0] || row.id || "";
+}
+
 function paintImages() {
-  paintSimple(state.rows, 5, (row) => `<tr class="ctx-row" data-ref="${esc(row.id)}">
+  paintSimple(state.rows, 6, (row) => {
+    const ref = imagePrimaryRef(row);
+    return `<tr class="ctx-row" data-ref="${esc(row.id)}" data-tag="${esc(ref)}">
     <td>${(row.tags || []).map(esc).join("<br>")}</td>
     <td title="${esc(row.id)}">${esc(shortId(row.id))}</td>
     <td>${esc(fmtBytes(row.size))}</td>
     <td>${esc(fmtTime(row.created))}</td>
     <td>${row.containers < 0 ? "—" : row.containers}</td>
-  </tr>`, "没有镜像", true);
+    <td class="ops">${moreMenu(`
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-act="export" data-ref="${esc(row.id)}" data-tag="${esc(ref)}"><i class="bi bi-download"></i> 导出下载</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-act="push" data-ref="${esc(row.id)}" data-tag="${esc(ref)}"><i class="bi bi-cloud-upload"></i> 推送</button>
+      <button type="button" class="btn btn-sm btn-outline-danger" data-act="remove" data-ref="${esc(row.id)}"><i class="bi bi-trash"></i> 删除</button>
+    `)}</td>
+  </tr>`;
+  }, "没有镜像", true);
 }
 
 function imageLabel(row) {
@@ -2314,9 +2333,23 @@ async function submitPrune() {
 function onImageContextMenu(event) {
   const row = event.target.closest("tr.ctx-row");
   if (!row || !row.dataset.ref) return;
-  openCtxMenu(event, row,
-    `<button type="button" class="btn btn-sm btn-outline-danger" data-ref="${esc(row.dataset.ref)}"><i class="bi bi-trash"></i> 删除</button>`,
-    (btn) => removeImage(btn.dataset.ref));
+  openCtxMenu(event, row, `
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="export" data-ref="${esc(row.dataset.ref)}" data-tag="${esc(row.dataset.tag || "")}"><i class="bi bi-download"></i> 导出下载</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="push" data-ref="${esc(row.dataset.ref)}" data-tag="${esc(row.dataset.tag || "")}"><i class="bi bi-cloud-upload"></i> 推送</button>
+    <button type="button" class="btn btn-sm btn-outline-danger" data-act="remove" data-ref="${esc(row.dataset.ref)}"><i class="bi bi-trash"></i> 删除</button>
+  `, (btn) => runImageAct(btn.dataset.act, btn.dataset.ref, btn.dataset.tag));
+}
+
+function onImageClick(event) {
+  const btn = event.target.closest("[data-act]");
+  if (!btn || !btn.dataset.act) return;
+  runImageAct(btn.dataset.act, btn.dataset.ref, btn.dataset.tag);
+}
+
+function runImageAct(act, ref, tag) {
+  if (act === "export") return exportImage(ref || tag);
+  if (act === "push") return openPushImage(ref, tag);
+  if (act === "remove") return removeImage(ref);
 }
 
 async function removeImage(ref) {
@@ -2356,6 +2389,128 @@ async function pullImage() {
     toast(err.message, "err");
     btn.disabled = false;
   }
+}
+
+async function exportImage(ref) {
+  if (!ref) return;
+  return withBusyKey(`image:export:${ref}`, async () => {
+    try {
+      const data = await api("/api/images/export", { method: "POST", body: { ref } });
+      const a = document.createElement("a");
+      a.href = data.url;
+      a.download = data.name || "image.tar";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast("开始下载镜像包", "ok");
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
+}
+
+function openImportImage() {
+  openModal(modalTitle("bi-upload", "导入镜像"), `<div class="form">
+    <label class="wide">镜像包<input id="f-image-file" type="file" accept=".tar,.tar.gz,.tgz,application/x-tar"></label>
+    <p class="hint">选择 docker save 生成的 .tar 包。上传后在任务中心查看导入进度。</p>
+    <p class="hint" id="f-image-progress"></p>
+  </div>`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">导入</button>`);
+  $("#m-cancel").onclick = closeModal;
+  bindBusy($("#m-ok"), () => importImage());
+}
+
+async function importImage() {
+  const input = $("#f-image-file");
+  const file = input && input.files && input.files[0];
+  if (!file) return toast("请选择镜像文件", "err");
+  const progress = $("#f-image-progress");
+  const btn = $("#m-ok");
+  btn.disabled = true;
+  try {
+    const body = new FormData();
+    body.append("file", file, file.name);
+    const data = await xhrForm("/api/images/load", body, (loaded, total) => {
+      if (!progress) return;
+      if (!total) {
+        progress.textContent = `已上传 ${fmtBytes(loaded)}`;
+        return;
+      }
+      progress.textContent = `上传 ${Math.min(100, Math.round(loaded / total * 100))}% · ${fmtBytes(loaded)} / ${fmtBytes(total)}`;
+    });
+    closeModal();
+    if (data.task) {
+      noteTask(data.task);
+      openTaskPanel();
+    }
+    toast("正在导入镜像", "ok");
+  } catch (err) {
+    toast(err.message, "err");
+    btn.disabled = false;
+  }
+}
+
+function openRegistryLogin() {
+  openModal(modalTitle("bi-key", "仓库登录"), `<div class="form">
+    <label class="wide">仓库地址<input id="f-reg" placeholder="docker.io 或 registry.example.com:5000" value="docker.io"></label>
+    <label>用户名<input id="f-reg-user" autocomplete="username"></label>
+    <label>密码 / Token<input id="f-reg-pass" type="password" autocomplete="current-password"></label>
+    <p class="hint">登录信息仅保存在当前面板进程内存中，重启后面板需重新登录。推送私有仓库前请先登录。</p>
+  </div>`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">登录</button>`);
+  $("#m-cancel").onclick = closeModal;
+  bindBusy($("#m-ok"), async () => {
+    try {
+      const data = await api("/api/images/login", {
+        method: "POST",
+        body: {
+          registry: $("#f-reg").value.trim(),
+          username: $("#f-reg-user").value.trim(),
+          password: $("#f-reg-pass").value,
+        },
+      });
+      closeModal();
+      toast(`已登录 ${data.registry || "仓库"}`, "ok");
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
+}
+
+function openPushImage(ref, tag) {
+  const source = tag && tag !== "<none>" ? tag : (ref || "");
+  openModal(modalTitle("bi-cloud-upload", "推送镜像"), `<div class="form">
+    <label class="wide">源镜像<input id="f-push-source" value="${esc(source)}" readonly></label>
+    <label class="wide">目标镜像<input id="f-push-target" value="${esc(source)}" placeholder="registry.example.com/ns/app:1.0"></label>
+    <label class="wide">仓库地址（可选）<input id="f-push-reg" placeholder="留空则按目标镜像自动识别"></label>
+    <label>用户名（可选）<input id="f-push-user" autocomplete="username" placeholder="已登录可留空"></label>
+    <label>密码（可选）<input id="f-push-pass" type="password" autocomplete="current-password" placeholder="已登录可留空"></label>
+    <p class="hint">若目标与源不同，会先打标签再推送。进度在任务中心查看。</p>
+  </div>`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">推送</button>`);
+  $("#m-cancel").onclick = closeModal;
+  bindBusy($("#m-ok"), async () => {
+    const target = $("#f-push-target").value.trim();
+    if (!target) return toast("请填写目标镜像名", "err");
+    try {
+      const data = await api("/api/images/push", {
+        method: "POST",
+        body: {
+          source: $("#f-push-source").value.trim(),
+          image: target,
+          registry: $("#f-push-reg").value.trim(),
+          username: $("#f-push-user").value.trim(),
+          password: $("#f-push-pass").value,
+        },
+      });
+      closeModal();
+      noteTask(data.task);
+      openTaskPanel();
+      toast("正在推送镜像", "ok");
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
 }
 
 async function pageNetworks() {
