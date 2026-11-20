@@ -1,6 +1,7 @@
 package dockerx
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -22,6 +23,23 @@ func TestExportFileName(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 	if got := ExportFileName("<none>"); !strings.HasSuffix(got, ".tar") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestSaveImageToFileRequiresDest(t *testing.T) {
+	s := &Service{}
+	err := s.SaveImageToFile(context.Background(), "nginx:alpine", "", nil)
+	if err == nil || !strings.Contains(err.Error(), "请选择保存路径") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestFormatBytes(t *testing.T) {
+	if got := formatBytes(512); got != "512 B" {
+		t.Fatalf("%q", got)
+	}
+	if got := formatBytes(1536); got != "1.5 KB" {
 		t.Fatalf("%q", got)
 	}
 }

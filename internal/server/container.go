@@ -205,6 +205,97 @@ func (a *API) removeContainer(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
+func (a *API) recreateContainer(c *gin.Context) {
+	id := c.Param("id")
+	item, err := a.docker.InspectContainer(c.Request.Context(), id)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if msg := originDenied(containerOrigin(item.Name, item.Image, item.Labels), "recreate"); msg != "" {
+		bad(c, msg)
+		return
+	}
+	name := item.Name
+	if name == "" {
+		name = id
+	}
+	view, err := a.tasks.Start("recreate:"+name, "重建容器 "+name, "containers", func(report func(string)) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		return a.docker.RecreateContainer(ctx, id, report)
+	})
+	if err != nil {
+		if strings.Contains(err.Error(), "已存在") {
+			bad(c, err.Error())
+			return
+		}
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"task": view})
+}
+
+func (a *API) commitContainer(c *gin.Context) {
+	id := c.Param("id")
+	var req struct {
+		Tag     string `json:"tag"`
+		Comment string `json:"comment"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		bad(c, errBadJSON.Error())
+		return
+	}
+	item, err := a.docker.InspectContainer(c.Request.Context(), id)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if msg := originDenied(containerOrigin(item.Name, item.Image, item.Labels), "commit"); msg != "" {
+		bad(c, msg)
+		return
+	}
+	tag, err := dockerx.NormalizeImage(req.Tag)
+	if err != nil {
+		bad(c, err.Error())
+		return
+	}
+	name := item.Name
+	if name == "" {
+		name = id
+	}
+	view, err := a.tasks.Start("commit:"+name+":"+tag, "提交镜像 "+tag, "images", func(report func(string)) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		report("正在把 " + name + " 提交为 " + tag)
+		imageID, err := a.docker.CommitContainer(ctx, id, tag, req.Comment)
+		if err != nil {
+			return err
+		}
+		report("已生成 " + tag + " " + imageID)
+		return nil
+	})
+	if err != nil {
+		if strings.Contains(err.Error(), "已存在") {
+			bad(c, err.Error())
+			return
+		}
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"task": view, "tag": tag})
+}
+
+func (a *API) downloadContainerLogs(c *gin.Context) {
+	id := c.Param("id")
+	logs, err := a.docker.Logs(c.Request.Context(), id, "5000", "")
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"logs": logs})
+}
+
 func (a *API) containerLogs(c *gin.Context) {
 	tail := c.DefaultQuery("tail", "300")
 	n, err := strconv.Atoi(tail)

@@ -9,6 +9,21 @@ import (
 	"github.com/docker/docker/api/types/network"
 )
 
+func TestHealthFromStatus(t *testing.T) {
+	if got := healthFromStatus("Up 2 hours (healthy)"); got != "healthy" {
+		t.Fatalf("%q", got)
+	}
+	if got := healthFromStatus("Up 3 minutes (unhealthy)"); got != "unhealthy" {
+		t.Fatalf("%q", got)
+	}
+	if got := healthFromStatus("Up 1 second (health: starting)"); got != "starting" {
+		t.Fatalf("%q", got)
+	}
+	if got := healthFromStatus("Exited (0) 1 minute ago"); got != "" {
+		t.Fatalf("%q", got)
+	}
+}
+
 func TestNormalizeCreateNetworks(t *testing.T) {
 	spec := CreateSpec{NetworkMode: "networks", Networks: []string{"appnet"}}
 	NormalizeCreateNetworks(&spec)

@@ -665,6 +665,7 @@ tr.bad td { background: #fdeeee; }
 .facts div, .detail div { display: grid; grid-template-columns: 96px 1fr; gap: 8px; }
 .facts dt, .detail dt { color: var(--muted); }
 .facts dd, .detail dd { margin: 0; word-break: break-all; }
+.image-detail-pre { margin: 4px 0 0; padding: 8px 10px; max-height: 180px; overflow: auto; white-space: pre-wrap; word-break: break-all; background: #f6f7f8; border-radius: 6px; font-size: 12px; }
 .detail dd { white-space: pre-wrap; }
 .stats { display: flex; gap: 18px; margin-bottom: 8px; }
 .stats b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
@@ -739,6 +740,21 @@ tr:last-child td { border-bottom: 0; }
 .ctx-menu { min-width: 148px; z-index: 35; }
 tr.ctx-row { cursor: context-menu; }
 tr.ctx-row.active > * { background: var(--hover-bg); color: var(--hover-text); }
+.clip-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
+.fold-toggle { border: 0; background: transparent; padding: 0; color: #0f7a3a; font-size: 12px; }
+.cell-stat { cursor: pointer; line-height: 1.2; }
+.spark { display: block; margin-top: 2px; }
+.spark path { fill: none; stroke: #0f7a3a; stroke-width: 1.5; }
+.resource-chart { overflow-x: auto; }
+.chart { width: 100%; height: auto; }
+.chart-grid { stroke: #e4ebe7; stroke-width: 1; }
+.chart-label { fill: #6b7872; font-size: 11px; }
+.chart-cpu { fill: none; stroke: #0f7a3a; stroke-width: 2; }
+.chart-mem { fill: none; stroke: #2f6fdb; stroke-width: 2; }
+.chart-legend { display: flex; gap: 16px; font-size: 12px; margin-top: 6px; }
+.chart-cpu-key::before, .chart-mem-key::before { content: ""; display: inline-block; width: 16px; height: 3px; margin-right: 6px; vertical-align: middle; }
+.chart-cpu-key::before { background: #0f7a3a; }
+.chart-mem-key::before { background: #2f6fdb; }
 .name { font-weight: 650; }
 .sub { color: var(--muted); font-size: 12px; }
 

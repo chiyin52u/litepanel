@@ -49,6 +49,7 @@ type Container struct {
 	RestartRetry  int               `json:"restartRetry,omitempty"`
 	RestartCount  int               `json:"restartCount,omitempty"`
 	RestartStorm  bool              `json:"restartStorm,omitempty"`
+	HealthStatus  string            `json:"healthStatus,omitempty"`
 }
 
 type MountInfo struct {
@@ -183,6 +184,9 @@ func (s *Service) InspectContainer(ctx context.Context, id string) (ContainerDet
 			if d.Error != "" && d.State != "running" {
 				d.Status = d.State + " · " + d.Error
 			}
+			if base.State.Health != nil && base.State.Health.Status != "" {
+				d.HealthStatus = strings.ToLower(string(base.State.Health.Status))
+			}
 		}
 		if base.HostConfig != nil {
 			d.RestartPolicy = FormatRestartPolicy(base.HostConfig.RestartPolicy)
@@ -287,6 +291,33 @@ func friendlyStartError(msg string) string {
 	default:
 		return msg
 	}
+}
+
+func (s *Service) CommitContainer(ctx context.Context, id, ref, comment string) (string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return "", errEmpty("容器")
+	}
+	ref, err := NormalizeImage(ref)
+	if err != nil {
+		return "", err
+	}
+	cli, err := s.conn(ctx)
+	if err != nil {
+		return "", err
+	}
+	resp, err := cli.ContainerCommit(ctx, id, container.CommitOptions{
+		Reference: ref,
+		Comment:   strings.TrimSpace(comment),
+		Pause:     true,
+	})
+	if err != nil {
+		return "", s.wrap(err)
+	}
+	if resp.ID == "" {
+		return ref, nil
+	}
+	return resp.ID, nil
 }
 
 func (s *Service) RemoveContainer(ctx context.Context, id string, force bool) error {
@@ -810,17 +841,32 @@ func summaryToContainer(item container.Summary) Container {
 		sort.Strings(nets)
 	}
 	return Container{
-		ID:        item.ID,
-		Name:      name,
-		Image:     item.Image,
-		State:     string(item.State),
-		Status:    item.Status,
-		Created:   item.Created,
-		Ports:     ports,
-		Networks:  nets,
-		Addresses: networkAddresses(settings),
-		Labels:    item.Labels,
-		Command:   item.Command,
+		ID:           item.ID,
+		Name:         name,
+		Image:        item.Image,
+		State:        string(item.State),
+		Status:       item.Status,
+		HealthStatus: healthFromStatus(item.Status),
+		Created:      item.Created,
+		Ports:        ports,
+		Networks:     nets,
+		Addresses:    networkAddresses(settings),
+		Labels:       item.Labels,
+		Command:      item.Command,
+	}
+}
+
+func healthFromStatus(status string) string {
+	s := strings.ToLower(status)
+	switch {
+	case strings.Contains(s, "unhealthy"):
+		return "unhealthy"
+	case strings.Contains(s, "healthy"):
+		return "healthy"
+	case strings.Contains(s, "health: starting"):
+		return "starting"
+	default:
+		return ""
 	}
 }
 

@@ -23,6 +23,8 @@ const state = {
   composeDirty: false,
   containersFp: "",
   panelName: "LitePanel",
+  rowFold: {},
+  statHistory: {},
 };
 
 const pageMeta = {
@@ -544,6 +546,7 @@ function openLogViewer(opts) {
       </div>`}
     </div>`,
     `${opts.onClear ? `<button type="button" class="btn btn-outline-danger" id="log-clear"><i class="bi bi-eraser"></i> 清空显示</button>` : ""}
+     ${opts.onDownload ? `<button type="button" class="btn btn-outline-secondary" id="log-download"><i class="bi bi-download"></i> 下载</button>` : ""}
      <button type="button" class="btn btn-outline-secondary" id="log-refresh"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
      <button type="button" class="btn btn-outline-secondary" id="log-back">${backLabel}</button>`, "log");
 
@@ -758,6 +761,9 @@ function openLogViewer(opts) {
     if (opts.onBack) opts.onBack();
     else closeModal();
   };
+  if (opts.onDownload) {
+    bindBusy($("#log-download"), () => opts.onDownload());
+  }
   if (opts.onClear) {
     bindBusy($("#log-clear"), async () => {
       if (!await confirmBox(opts.clearConfirm || "清空日志显示？之后只显示新产生的内容（不删除磁盘上的日志文件）。")) return;
@@ -1406,42 +1412,137 @@ function paintContainers(force) {
   const body = $("#c-body");
   if (!body) return;
   body.innerHTML = rows.length ? rows.map((row) => {
-    const stat = state.stats[row.id];
-    const cpu = stat ? stat.cpu.toFixed(1) + "%" : "—";
-    const mem = stat ? `${fmtBytes(stat.memUsed)} ${stat.memPercent.toFixed(0)}%` : "—";
     const running = row.state === "running";
-    const paused = row.state === "paused";
     const id = esc(row.id);
     const name = esc(row.name);
     const statusText = row.restartStorm
       ? `${row.status || row.state} · 重启风暴 ${row.restartCount || 0} 次`
       : (row.restartCount > 0 ? `${row.status || row.state} · 已重启 ${row.restartCount} 次` : row.status);
-    return `<tr data-cid="${id}" class="${row.restartStorm ? "row-warn" : ""}">
+    return `<tr data-cid="${id}" class="ctx-row${row.restartStorm ? " row-warn" : ""}">
       <td><input type="checkbox" data-pick="${id}" ${state.picked[row.id] ? "checked" : ""}></td>
-      <td><div class="name">${esc(row.name || shortId(row.id))}</div><div class="sub" title="${id}">${esc(shortId(row.id))}</div></td>
-      <td>${esc(row.image)}</td>
-      <td data-col="state">${pill(row.restartStorm ? "restarting" : row.state, statusText)}</td>
-      <td>${fmtPorts(row.ports)}</td>
-      <td>${fmtAddresses(row.addresses)}</td>
-      <td data-col="cpu">${esc(cpu)}</td>
-      <td data-col="mem">${esc(mem)}</td>
+      <td><div class="name clip-line">${esc(row.name || shortId(row.id))}</div><div class="sub clip-line" title="${id}">${esc(shortId(row.id))}</div></td>
+      <td><div class="clip-line" title="${esc(row.image)}">${esc(row.image)}</div></td>
+      <td data-col="state"><div class="clip-line">${pill(row.restartStorm ? "restarting" : row.state, statusText)}</div>${healthPill(row.healthStatus)}</td>
+      <td>${foldText(portLines(row.ports), "port:" + row.id)}</td>
+      <td>${foldText(addressLines(row.addresses), "addr:" + row.id)}</td>
+      <td data-col="cpu">${statCell(row.id, row.name, "cpu")}</td>
+      <td data-col="mem">${statCell(row.id, row.name, "mem")}</td>
       <td class="ops">
         ${row.restartStorm ? `<button type="button" class="btn btn-sm btn-danger" data-act="quell-storm" data-id="${id}" data-name="${name}"><i class="bi bi-stop-circle"></i> 停自动重启</button>` : ""}
-        ${row.origin ? "" : `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="update" data-id="${id}" data-name="${name}" data-image="${esc(row.image)}"><i class="bi bi-cloud-arrow-down"></i> 更新</button>`}
-        ${row.origin ? "" : `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="edit" data-id="${id}"><i class="bi bi-pencil"></i> 编辑</button>`}
-        ${moreMenu(`
-          ${paused ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="unpause" data-id="${id}"><i class="bi bi-play"></i> 恢复</button>` : ""}
-          ${running ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="pause" data-id="${id}"><i class="bi bi-pause"></i> 暂停</button>` : ""}
-          ${running || row.state === "restarting" ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="stop" data-id="${id}"><i class="bi bi-stop"></i> 停止</button>` : `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="start" data-id="${id}"><i class="bi bi-play"></i> 启动</button>`}
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-act="restart" data-id="${id}"><i class="bi bi-arrow-repeat"></i> 重启</button>
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-act="logs" data-id="${id}" data-name="${name}"><i class="bi bi-journal-text"></i> 日志</button>
-          ${running ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="term" data-id="${id}" data-name="${name}"><i class="bi bi-terminal"></i> 终端</button>` : ""}
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-act="detail" data-id="${id}"><i class="bi bi-info-circle"></i> 详情</button>
-          ${row.origin ? "" : `<button type="button" class="btn btn-sm btn-outline-danger" data-act="remove" data-id="${id}" data-name="${name}"><i class="bi bi-trash"></i> 删除</button>`}
-        `)}
+        ${moreMenu(containerMenuHTML(row, running))}
       </td>
     </tr>`;
   }).join("") : emptyCell(9, state.rows.some(systemContainer) && !state.showSystem ? "没有业务容器" : "没有容器", "bi-box-seam");
+}
+
+function containerById(id) {
+  return (state.rows || []).find((row) => row.id === id);
+}
+
+function portLines(ports) {
+  return (ports || []).map((p) => {
+    const pub = p.public ? `${p.ip ? p.ip + ":" : ""}${p.public}->` : "";
+    return pub + p.private + "/" + p.type;
+  });
+}
+
+function addressLines(items) {
+  return (items || []).map((item) => item.ip + (item.network ? " · " + item.network : ""));
+}
+
+function foldText(lines, key) {
+  const items = (lines || []).filter(Boolean);
+  if (!items.length) return '<span class="muted">—</span>';
+  const open = !!state.rowFold[key];
+  const shown = items.length <= 2 || open ? items : items.slice(0, 2);
+  let html = shown.map((line) => `<div class="clip-line" title="${esc(line)}">${esc(line)}</div>`).join("");
+  if (items.length > 2) {
+    html += `<button type="button" class="fold-toggle" data-fold="${esc(key)}">${open ? "收起" : `展开 ${items.length - 2} 项`}</button>`;
+  }
+  return html;
+}
+
+function healthText(status) {
+  return { healthy: "健康", unhealthy: "异常", starting: "检查中" }[status] || "未配置";
+}
+
+function healthPill(status) {
+  const map = { healthy: ["run", "健康"], unhealthy: ["bad", "异常"], starting: ["warn", "检查中"] };
+  const item = map[status];
+  if (!item) return "";
+  return `<div class="clip-line"><span class="pill ${item[0]}">${item[1]}</span></div>`;
+}
+
+function recordStatHistory(items) {
+  const now = Date.now();
+  state.statHistory = state.statHistory || {};
+  Object.entries(items || {}).forEach(([id, stat]) => {
+    const arr = state.statHistory[id] || [];
+    const last = arr[arr.length - 1];
+    if (!last || now - last.t >= 8000) {
+      arr.push({
+        t: now,
+        cpu: Number(stat.cpu) || 0,
+        mem: Number(stat.memPercent) || 0,
+        memUsed: Number(stat.memUsed) || 0,
+      });
+    }
+    while (arr.length > 36) arr.shift();
+    state.statHistory[id] = arr;
+  });
+}
+
+function sparkline(points, key) {
+  if (!points || points.length < 2) return "";
+  const vals = points.map((p) => Number(p[key]) || 0);
+  const max = Math.max(1, ...vals);
+  const w = 76;
+  const h = 16;
+  const step = w / (vals.length - 1);
+  const d = vals.map((v, i) => `${i ? "L" : "M"}${(i * step).toFixed(1)},${(h - 1 - (v / max) * (h - 2)).toFixed(1)}`).join(" ");
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><path d="${d}" /></svg>`;
+}
+
+function statCell(id, name, kind) {
+  const stat = state.stats[id];
+  const hist = (state.statHistory && state.statHistory[id]) || [];
+  const text = !stat
+    ? "—"
+    : (kind === "cpu"
+      ? stat.cpu.toFixed(1) + "%"
+      : `${fmtBytes(stat.memUsed)} ${Number(stat.memPercent || 0).toFixed(0)}%`);
+  return `<div class="cell-stat" data-act="chart" data-id="${esc(id)}" data-name="${esc(name || "")}" title="查看资源曲线"><div>${esc(text)}</div>${sparkline(hist, kind === "cpu" ? "cpu" : "mem")}</div>`;
+}
+
+function containerMenuHTML(row, running) {
+  const paused = row.state === "paused";
+  const id = esc(row.id);
+  const name = esc(row.name);
+  const image = esc(row.image || "");
+  const managed = !row.origin;
+  return `
+    ${managed ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="update" data-id="${id}" data-name="${name}" data-image="${image}"><i class="bi bi-cloud-arrow-down"></i> 更新镜像</button>` : ""}
+    ${managed ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="recreate" data-id="${id}" data-name="${name}"><i class="bi bi-arrow-repeat"></i> 只重建</button>` : ""}
+    ${managed ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="edit" data-id="${id}"><i class="bi bi-pencil"></i> 编辑</button>` : ""}
+    ${managed ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="commit" data-id="${id}" data-name="${name}" data-image="${image}"><i class="bi bi-box"></i> 提交为镜像</button>` : ""}
+    ${paused ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="unpause" data-id="${id}"><i class="bi bi-play"></i> 恢复</button>` : ""}
+    ${running ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="pause" data-id="${id}"><i class="bi bi-pause"></i> 暂停</button>` : ""}
+    ${running || row.state === "restarting" ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="stop" data-id="${id}"><i class="bi bi-stop"></i> 停止</button>` : `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="start" data-id="${id}"><i class="bi bi-play"></i> 启动</button>`}
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="restart" data-id="${id}"><i class="bi bi-arrow-clockwise"></i> 重启</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="logs" data-id="${id}" data-name="${name}"><i class="bi bi-journal-text"></i> 日志</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="logs-down" data-id="${id}" data-name="${name}"><i class="bi bi-download"></i> 下载日志</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="chart" data-id="${id}" data-name="${name}"><i class="bi bi-graph-up"></i> 资源曲线</button>
+    ${running ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="term" data-id="${id}" data-name="${name}"><i class="bi bi-terminal"></i> 终端</button>` : ""}
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="detail" data-id="${id}"><i class="bi bi-info-circle"></i> 详情</button>
+    ${managed ? `<button type="button" class="btn btn-sm btn-outline-danger" data-act="remove" data-id="${id}" data-name="${name}"><i class="bi bi-trash"></i> 删除</button>` : ""}`;
+}
+
+function onContainerContextMenu(event) {
+  const rowEl = event.target.closest("tr.ctx-row");
+  if (!rowEl || !rowEl.dataset.cid) return;
+  const row = containerById(rowEl.dataset.cid);
+  if (!row) return;
+  openCtxMenu(event, rowEl, containerMenuHTML(row, row.state === "running"), (btn) => onContainerClick({ target: btn }));
 }
 
 function containersFingerprint(rows) {
@@ -1457,11 +1558,12 @@ function paintContainerStatsOnly() {
   if (!body) return;
   body.querySelectorAll("tr[data-cid]").forEach((tr) => {
     const id = tr.dataset.cid;
-    const stat = state.stats[id];
+    const row = containerById(id);
+    const name = row ? row.name : "";
     const cpuEl = tr.querySelector("[data-col=cpu]");
     const memEl = tr.querySelector("[data-col=mem]");
-    if (cpuEl) cpuEl.textContent = stat ? stat.cpu.toFixed(1) + "%" : "—";
-    if (memEl) memEl.textContent = stat ? `${fmtBytes(stat.memUsed)} ${Number(stat.memPercent || 0).toFixed(0)}%` : "—";
+    if (cpuEl) cpuEl.innerHTML = statCell(id, name, "cpu");
+    if (memEl) memEl.innerHTML = statCell(id, name, "mem");
   });
 }
 
@@ -1478,6 +1580,7 @@ async function fetchContainerStats(ids) {
   const qs = "?ids=" + list.map(encodeURIComponent).join(",");
   const data = await api("/api/container-stats" + qs);
   state.stats = data.items || {};
+  recordStatHistory(state.stats);
 }
 
 async function pageContainers(soft) {
@@ -1497,7 +1600,7 @@ async function pageContainers(soft) {
   if (needShell) {
     $("#content").innerHTML = toolbar("搜索容器或镜像", "创建容器") + `
       <div id="c-storm" class="hidden storm-box"></div>
-      <p class="hint">勾选一个或多个容器，可以打包成 docker-compose.yml，然后下载或保存到 Compose。业务容器默认「失败最多重启 1 次」，避免崩溃循环。</p>
+      <p class="hint">右键或「更多」可重建、提交镜像、下载日志和查看资源曲线。端口和 IP 超过两行会折叠。业务容器默认「失败最多重启 1 次」。</p>
       <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
         <th><input type="checkbox" data-pick="all" title="全选"></th>
         <th>名称</th><th>镜像</th><th>状态</th><th>端口</th><th>内网 IP</th><th>CPU</th><th>内存</th><th>操作</th>
@@ -1515,6 +1618,7 @@ async function pageContainers(soft) {
     bindBusy($("#create"), () => openCreateContainer());
     bindBusy($("#export-compose"), () => openExportCompose());
     $("#c-table").onclick = onContainerTable;
+    $("#c-table").oncontextmenu = onContainerContextMenu;
     $("#c-storm").onclick = onContainerClick;
   }
   if (state.revealContainer && $("#q")) $("#q").value = state.revealContainer;
@@ -1525,6 +1629,13 @@ async function pageContainers(soft) {
 }
 
 function onContainerTable(event) {
+  const fold = event.target.closest("[data-fold]");
+  if (fold) {
+    const key = fold.dataset.fold;
+    state.rowFold[key] = !state.rowFold[key];
+    paintContainers(true);
+    return;
+  }
   const box = event.target.closest("[data-pick]");
   if (!box) return onContainerClick(event);
   if (box.dataset.pick === "all") {
@@ -1540,8 +1651,8 @@ function onContainerTable(event) {
   else delete state.picked[box.dataset.pick];
 }
 
-function downloadText(name, text) {
-  const blob = new Blob([text], { type: "text/yaml" });
+function downloadText(name, text, type) {
+  const blob = new Blob([text], { type: type || "text/yaml" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -1621,6 +1732,10 @@ async function onContainerClick(event) {
     return withBusyKey(lock, async () => {
       try {
         if (act === "logs") return openLogs(id, name);
+        if (act === "logs-down") return downloadContainerLogs(id, name);
+        if (act === "chart") return openResourceChart(id, name);
+        if (act === "commit") return openCommitContainer(id, name, btn.dataset.image);
+        if (act === "recreate") return recreateContainer(id, name);
         if (act === "edit") return openEditContainer(id);
         if (act === "detail") return openDetail(id);
         if (act === "term") return openContainerTerminal(id, name);
@@ -1691,7 +1806,7 @@ function imageSelectHTML(images, containers) {
   return `<option value="">请选择镜像</option>${group("未使用", unused)}${group("使用中", used)}`;
 }
 
-async function openCreateContainer() {
+async function openCreateContainer(prefill) {
   let nets = [];
   let images = [];
   let containers = [];
@@ -1747,7 +1862,7 @@ async function openCreateContainer() {
       id: "data",
       icon: "bi-hdd",
       label: "数据",
-      html: `${lineFieldHTML("le-env", "env", "环境变量", "密码类变量名会自动掩码显示。")}
+      html: `${lineFieldHTML("le-env", "env", "环境变量", "变量值明文显示，便于核对。")}
         ${lineFieldHTML("le-vol", "mounts", "挂载", "本机目录请写绝对路径，例如 /opt/litepanel/apps/web；目录不存在时会自动创建。数据卷直接写卷名。")}`,
     },
     {
@@ -1775,6 +1890,14 @@ async function openCreateContainer() {
   bindLineEditor("le-env", "TZ=Asia/Shanghai");
   bindLineEditor("le-vol", "");
   $("#f-restart").value = "on-failure:1";
+  if (prefill) {
+    const sel = $("#f-image");
+    const want = String(prefill);
+    if (sel && ![...sel.options].some((opt) => opt.value === want)) {
+      sel.insertAdjacentHTML("afterbegin", `<option value="${esc(want)}">${esc(want)}</option>`);
+    }
+    if (sel) sel.value = want;
+  }
   $("#f-mode").value = "networks";
   const toggleNets = () => $("#f-nets").classList.toggle("hidden", $("#f-mode").value !== "networks");
   $("#f-mode").onchange = toggleNets;
@@ -1880,7 +2003,7 @@ async function openEditContainer(id) {
       icon: "bi-hdd",
       label: "数据",
       html: `${lineFieldHTML("le-vol", "mounts", "挂载", "本机目录请写绝对路径，例如 /opt/litepanel/apps/web；目录不存在时会自动创建。数据卷直接写卷名。")}
-        ${lineFieldHTML("le-env", "env", "环境变量", "密码类变量名会自动掩码显示。")}`,
+        ${lineFieldHTML("le-env", "env", "环境变量", "变量值明文显示，便于核对。")}`,
     },
     {
       id: "run",
@@ -2002,7 +2125,92 @@ function openLogs(id, name) {
     },
     onClear: () => api("/api/containers/" + encodeURIComponent(id) + "/logs/clear", { method: "POST" }),
     clearConfirm: `清空 ${name} 的日志显示？之后只显示新产生的内容（不删除磁盘日志文件）。`,
+    onDownload: () => downloadContainerLogs(id, name),
   });
+}
+
+async function downloadContainerLogs(id, name) {
+  const data = await api("/api/containers/" + encodeURIComponent(id) + "/logs/download");
+  const text = data.logs || "";
+  if (!text.trim()) {
+    toast("没有可下载的日志", "err");
+    return;
+  }
+  const base = String(name || "container").replace(/[\\/:*?"<>|]+/g, "-") || "container";
+  downloadText(base + ".log", text, "text/plain");
+  toast("已下载最近日志", "ok");
+}
+
+async function recreateContainer(id, name) {
+  if (!await confirmBox(`按当前配置重建 ${name}？不会拉取镜像。运行中的容器会先停止再启动，端口、挂载和环境变量保持不变。`)) return;
+  const data = await api("/api/containers/" + encodeURIComponent(id) + "/recreate", { method: "POST" });
+  noteTask(data.task);
+  openTaskPanel();
+  toast("正在重建容器", "ok");
+}
+
+function openCommitContainer(id, name, image) {
+  const suggested = image && !String(image).startsWith("sha256:") ? image : (name || "app") + ":local";
+  openModal(modalTitle("bi-box", "提交为镜像"), `<div class="form">
+    <label class="wide">容器<input value="${esc(name || "")}" readonly></label>
+    <label class="wide">镜像标签<input id="f-commit-tag" value="${esc(suggested)}" spellcheck="false" placeholder="repo/app:1.0"></label>
+    <label class="wide">说明（可选）<input id="f-commit-comment" placeholder="本次改动"></label>
+    <p class="hint">把容器当前文件系统保存成新镜像，提交时会短暂暂停容器。可再到镜像页打标签或导出。</p>
+  </div>`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">提交</button>`);
+  $("#m-cancel").onclick = closeModal;
+  bindBusy($("#m-ok"), async () => {
+    const tag = $("#f-commit-tag").value.trim();
+    if (!tag) return toast("请填写镜像标签", "err");
+    try {
+      const data = await api("/api/containers/" + encodeURIComponent(id) + "/commit", {
+        method: "POST",
+        body: { tag, comment: $("#f-commit-comment").value.trim() },
+      });
+      closeModal();
+      if (data.task) {
+        noteTask(data.task);
+        openTaskPanel();
+      }
+      toast("正在提交为镜像", "ok");
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
+}
+
+function openResourceChart(id, name) {
+  const points = (state.statHistory && state.statHistory[id]) || [];
+  const chart = points.length < 2
+    ? `<p class="hint">曲线还在累积。容器页大约每 10 秒记录一次，保留最近约 6 分钟。请保持容器运行并停留在此页。</p>`
+    : `<div class="resource-chart">${resourceChartSVG(points)}</div>
+       <p class="hint">绿线是 CPU（单核百分比），蓝线是内存占用百分比。共 ${points.length} 个点。</p>`;
+  openModal(modalTitle("bi-graph-up", "资源曲线 · " + (name || shortId(id))), chart,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>`, true);
+  $("#m-cancel").onclick = closeModal;
+}
+
+function resourceChartSVG(points) {
+  const w = 520;
+  const h = 160;
+  const pad = 28;
+  const cpu = points.map((p) => Number(p.cpu) || 0);
+  const mem = points.map((p) => Number(p.mem) || 0);
+  const max = Math.max(10, ...cpu, ...mem);
+  const x = (i) => pad + (i * (w - pad * 2)) / Math.max(1, points.length - 1);
+  const y = (v) => h - pad - (v / max) * (h - pad * 2);
+  const path = (vals) => vals.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const grid = [0, 0.5, 1].map((part) => {
+    const yy = y(max * part).toFixed(1);
+    const label = Math.round(max * (1 - part));
+    return `<line x1="${pad}" y1="${yy}" x2="${w - 8}" y2="${yy}" class="chart-grid"/><text x="4" y="${Number(yy) + 4}" class="chart-label">${label}</text>`;
+  }).join("");
+  return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img">
+    ${grid}
+    <path d="${path(mem)}" class="chart-mem"/>
+    <path d="${path(cpu)}" class="chart-cpu"/>
+  </svg>
+  <div class="chart-legend"><span class="chart-cpu-key">CPU</span><span class="chart-mem-key">内存</span></div>`;
 }
 
 async function openDetail(id) {
@@ -2011,7 +2219,7 @@ async function openDetail(id) {
     const mounts = (d.mounts || []).map((m) => `${m.source} → ${m.destination}${m.rw ? "" : "（只读）"}`).join("\n") || "—";
     const cmd = [...(d.entrypoint || []), ...(d.cmd || [])].join(" ") || "—";
     const rows = [
-      ["名称", d.name], ["镜像", d.image], ["状态", d.status || d.state], ["启动时间", fmtTime(d.startedAt)],
+      ["名称", d.name], ["镜像", d.image], ["状态", d.status || d.state], ["健康", healthText(d.healthStatus)], ["启动时间", fmtTime(d.startedAt)],
       ["退出码", d.exitCode], ["启动错误", d.error || "—"], ["重启策略", d.restartPolicy], ["重启次数", d.restartCount],
       ["特权模式", d.privileged ? "是" : "否"],
       ["内网 IP", (d.addresses || []).map((item) => `${item.ip}（${item.network}）`).join("\n") || "—"],
@@ -2250,7 +2458,7 @@ async function pageImages(soft) {
   state.rows = rows;
   if (!soft || !$("#c-body")) {
     $("#content").innerHTML = toolbar("搜索镜像", "拉取镜像") + `
-      <p class="hint">可拉取、导入、导出镜像；登录仓库后可将镜像推送到自定义仓库。同一镜像可有多个标签，可单独删除标签。右键或「更多」里操作。清理会删除未被容器使用的镜像。</p>
+      <p class="hint">可拉取、导入、导出、打标签和查看详情。导入支持浏览器上传或服务器上的镜像包。点容器数可看谁在用。右键或「更多」里操作。</p>
       <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
         <th>标签</th><th>ID</th><th>大小</th><th>创建时间</th><th>容器</th><th></th>
       </tr></thead><tbody id="c-body"></tbody></table></div>`;
@@ -2262,6 +2470,7 @@ async function pageImages(soft) {
     bindBusy($("#prune-images"), () => pruneImages());
     bindBusy($("#import-image"), () => openImportImage());
     bindBusy($("#registry-login"), () => openRegistryLogin());
+    refreshRegistryButton();
     bindBusy($("#create"), () => openPull());
     $("#c-table").oncontextmenu = onImageContextMenu;
     $("#c-table").onclick = onImageClick;
@@ -2280,25 +2489,35 @@ function imageNamedTags(row) {
   return (row.tags || []).filter((tag) => tag && tag !== "<none>");
 }
 
+function imageOpsHTML(ref, tag, hasTags) {
+  const untag = hasTags
+    ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="untag" data-ref="${esc(ref)}"><i class="bi bi-tags"></i> 删除标签</button>`
+    : "";
+  return `
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-act="detail" data-ref="${esc(ref)}" data-tag="${esc(tag)}"><i class="bi bi-info-circle"></i> 详情</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-act="users" data-ref="${esc(ref)}"><i class="bi bi-box-seam"></i> 谁在用</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-act="create" data-ref="${esc(ref)}" data-tag="${esc(tag)}"><i class="bi bi-plus-lg"></i> 创建容器</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-act="tag" data-ref="${esc(ref)}" data-tag="${esc(tag)}"><i class="bi bi-tag"></i> 添加标签</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-act="export" data-ref="${esc(ref)}" data-tag="${esc(tag)}"><i class="bi bi-download"></i> 导出</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-act="push" data-ref="${esc(ref)}" data-tag="${esc(tag)}"><i class="bi bi-cloud-upload"></i> 推送</button>
+      ${untag}
+      <button type="button" class="btn btn-sm btn-outline-danger" data-act="remove" data-ref="${esc(ref)}"><i class="bi bi-trash"></i> 删除镜像</button>`;
+}
+
 function paintImages() {
   paintSimple(state.rows, 6, (row) => {
     const ref = imagePrimaryRef(row);
     const tags = imageNamedTags(row);
-    const tagOps = tags.length
-      ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="untag" data-ref="${esc(row.id)}"><i class="bi bi-tags"></i> 删除标签</button>`
-      : "";
+    const used = row.containers < 0
+      ? "—"
+      : `<button type="button" class="btn btn-link btn-sm p-0" data-act="users" data-ref="${esc(row.id)}">${row.containers}</button>`;
     return `<tr class="ctx-row" data-ref="${esc(row.id)}" data-tag="${esc(ref)}">
     <td>${(row.tags || []).map(esc).join("<br>") || "—"}</td>
     <td title="${esc(row.id)}">${esc(shortId(row.id))}</td>
     <td>${esc(fmtBytes(row.size))}</td>
     <td>${esc(fmtTime(row.created))}</td>
-    <td>${row.containers < 0 ? "—" : row.containers}</td>
-    <td class="ops">${moreMenu(`
-      <button type="button" class="btn btn-sm btn-outline-secondary" data-act="export" data-ref="${esc(row.id)}" data-tag="${esc(ref)}"><i class="bi bi-download"></i> 导出下载</button>
-      <button type="button" class="btn btn-sm btn-outline-secondary" data-act="push" data-ref="${esc(row.id)}" data-tag="${esc(ref)}"><i class="bi bi-cloud-upload"></i> 推送</button>
-      ${tagOps}
-      <button type="button" class="btn btn-sm btn-outline-danger" data-act="remove" data-ref="${esc(row.id)}"><i class="bi bi-trash"></i> 删除镜像</button>
-    `)}</td>
+    <td>${used}</td>
+    <td class="ops">${moreMenu(imageOpsHTML(row.id, ref, tags.length))}</td>
   </tr>`;
   }, "没有镜像", true);
 }
@@ -2343,13 +2562,8 @@ function onImageContextMenu(event) {
   const row = event.target.closest("tr.ctx-row");
   if (!row || !row.dataset.ref) return;
   const img = (state.rows || []).find((item) => item.id === row.dataset.ref);
-  const hasTags = img && imageNamedTags(img).length;
-  openCtxMenu(event, row, `
-    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="export" data-ref="${esc(row.dataset.ref)}" data-tag="${esc(row.dataset.tag || "")}"><i class="bi bi-download"></i> 导出下载</button>
-    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="push" data-ref="${esc(row.dataset.ref)}" data-tag="${esc(row.dataset.tag || "")}"><i class="bi bi-cloud-upload"></i> 推送</button>
-    ${hasTags ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="untag" data-ref="${esc(row.dataset.ref)}"><i class="bi bi-tags"></i> 删除标签</button>` : ""}
-    <button type="button" class="btn btn-sm btn-outline-danger" data-act="remove" data-ref="${esc(row.dataset.ref)}"><i class="bi bi-trash"></i> 删除镜像</button>
-  `, (btn) => runImageAct(btn.dataset.act, btn.dataset.ref, btn.dataset.tag));
+  const hasTags = !!(img && imageNamedTags(img).length);
+  openCtxMenu(event, row, imageOpsHTML(row.dataset.ref, row.dataset.tag || "", hasTags), (btn) => runImageAct(btn.dataset.act, btn.dataset.ref, btn.dataset.tag));
 }
 
 function onImageClick(event) {
@@ -2359,7 +2573,11 @@ function onImageClick(event) {
 }
 
 function runImageAct(act, ref, tag) {
-  if (act === "export") return exportImage(ref || tag);
+  if (act === "detail") return openImageDetail(ref || tag);
+  if (act === "users") return openImageUsers(ref);
+  if (act === "create") return openCreateContainer(tag && tag !== "<none>" ? tag : ref);
+  if (act === "tag") return openTagImage(ref, tag);
+  if (act === "export") return openExportImage(ref || tag, tag);
   if (act === "push") return openPushImage(ref, tag);
   if (act === "untag") return openUntagImage(ref);
   if (act === "remove") return removeImage(ref);
@@ -2454,36 +2672,179 @@ async function pullImage() {
   }
 }
 
-async function exportImage(ref) {
+function defaultExportFileName(ref) {
+  let name = String(ref || "image").trim();
+  name = name.replace(/[\\/:@]+/g, "_").replace(/^[._-]+|[._-]+$/g, "");
+  if (!name || name === "<none>") name = "image";
+  if (name.length > 120) name = name.slice(0, 120);
+  return name + ".tar";
+}
+
+function openExportImage(ref, tag) {
   if (!ref) return;
-  return withBusyKey(`image:export:${ref}`, async () => {
-    try {
-      const data = await api("/api/images/export", { method: "POST", body: { ref } });
-      const a = document.createElement("a");
-      a.href = data.url;
-      a.download = data.name || "image.tar";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      toast("开始下载镜像包", "ok");
-    } catch (err) {
-      toast(err.message, "err");
+  const label = (tag && tag !== "<none>") ? tag : ref;
+  const startDir = state.lastImageExportDir || state.filePath || "/opt";
+  openModal(modalTitle("bi-download", "导出镜像"), `<div class="form">
+    <label class="wide">镜像<input value="${esc(label)}" readonly></label>
+    <label class="wide">保存目录
+      <div class="path-pick">
+        <input id="f-export-dir" value="${esc(startDir)}" spellcheck="false" placeholder="/opt">
+        <button type="button" class="btn btn-outline-secondary" id="f-export-pick">选择</button>
+      </div>
+    </label>
+    <div id="f-export-browser" class="path-browser hidden"></div>
+    <label class="wide">文件名<input id="f-export-name" value="${esc(defaultExportFileName(label))}" spellcheck="false"></label>
+    <label class="check"><input type="checkbox" id="f-export-force"> 若文件已存在则覆盖</label>
+    <p class="hint">导出到服务器目录后可在「文件」里查看；也可直接下载到当前浏览器。</p>
+  </div>`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button>
+     <button type="button" class="btn btn-outline-secondary" id="m-download"><i class="bi bi-box-arrow-down"></i> 下载到浏览器</button>
+     <button type="button" class="btn btn-success" id="m-ok"><i class="bi bi-hdd"></i> 保存到服务器</button>`);
+  $("#m-cancel").onclick = closeModal;
+  $("#f-export-pick").onclick = () => {
+    const start = ($("#f-export-dir").value || "").trim() || startDir;
+    paintDirBrowser({
+      boxId: "f-export-browser",
+      inputId: "f-export-dir",
+      path: start,
+      fallback: "/opt",
+    });
+  };
+  bindBusy($("#m-download"), () => downloadImageToBrowser(ref));
+  bindBusy($("#m-ok"), () => exportImageToServer(ref));
+}
+
+async function downloadImageToBrowser(ref) {
+  if (!ref) return;
+  try {
+    const data = await api("/api/images/export", { method: "POST", body: { ref } });
+    const a = document.createElement("a");
+    a.href = data.url;
+    a.download = data.name || "image.tar";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast("开始下载镜像包", "ok");
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function exportImageToServer(ref) {
+  if (!ref) return;
+  const dir = ($("#f-export-dir").value || "").trim();
+  const name = ($("#f-export-name").value || "").trim();
+  if (!dir) return toast("请选择保存目录", "err");
+  if (!name) return toast("请填写文件名", "err");
+  try {
+    const data = await api("/api/images/export-local", {
+      method: "POST",
+      body: {
+        ref,
+        dir,
+        name,
+        force: !!( $("#f-export-force") && $("#f-export-force").checked ),
+      },
+    });
+    state.lastImageExportDir = dir;
+    closeModal();
+    if (data.task) {
+      noteTask(data.task);
+      openTaskPanel();
     }
+    toast(data.path ? `正在导出到 ${data.path}` : "正在导出镜像", "ok");
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function paintDirBrowser({ boxId, inputId, path, fallback }) {
+  const box = document.getElementById(boxId);
+  const input = document.getElementById(inputId);
+  if (!box || !input) return;
+  let cur = path || fallback || "/opt";
+  let data;
+  try {
+    data = await api("/api/files?path=" + encodeURIComponent(cur));
+  } catch (err) {
+    if (fallback && cur !== fallback) {
+      return paintDirBrowser({ boxId, inputId, path: fallback, fallback });
+    }
+    toast(err.message, "err");
+    return;
+  }
+  cur = data.path || cur;
+  const parent = data.parent && data.parent !== cur ? data.parent : "";
+  const dirs = (data.items || []).filter((item) => item.isDir);
+  box.classList.remove("hidden");
+  box.innerHTML = `
+    <div class="path-browser-bar">
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="${boxId}-up" ${parent ? "" : "disabled"}><i class="bi bi-arrow-up"></i></button>
+      <code class="path-browser-cur" title="${esc(cur)}">${esc(cur)}</code>
+      <button type="button" class="btn btn-sm btn-success" id="${boxId}-use">使用此目录</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="${boxId}-close">关闭</button>
+    </div>
+    <div class="path-browser-list">${dirs.map((item) => `
+      <button type="button" class="path-browser-item" data-path="${esc(item.path)}"><i class="bi bi-folder2"></i><span>${esc(item.name)}</span></button>
+    `).join("") || `<p class="hint">没有子目录</p>`}</div>`;
+  const up = document.getElementById(boxId + "-up");
+  if (up) bindBusy(up, () => parent && paintDirBrowser({ boxId, inputId, path: parent, fallback }));
+  document.getElementById(boxId + "-use").onclick = () => {
+    input.value = cur;
+    box.classList.add("hidden");
+    box.innerHTML = "";
+  };
+  document.getElementById(boxId + "-close").onclick = () => {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+  };
+  box.querySelectorAll("[data-path]").forEach((btn) => {
+    btn.onclick = () => paintDirBrowser({ boxId, inputId, path: btn.dataset.path, fallback });
   });
 }
 
 function openImportImage() {
+  const startDir = state.lastImageImportDir || state.filePath || "/opt";
   openModal(modalTitle("bi-upload", "导入镜像"), `<div class="form">
-    <label class="wide">镜像包<input id="f-image-file" type="file" accept=".tar,.tar.gz,.tgz,application/x-tar"></label>
-    <p class="hint">选择 docker save 生成的 .tar 包。上传后在任务中心查看导入进度。</p>
-    <p class="hint" id="f-image-progress"></p>
+    <div class="wide checks">
+      <label class="check"><input type="radio" name="imp-mode" value="upload" checked> 从浏览器上传</label>
+      <label class="check"><input type="radio" name="imp-mode" value="server"> 从服务器选择</label>
+    </div>
+    <div id="imp-upload">
+      <label class="wide">镜像包<input id="f-image-file" type="file" accept=".tar,.tar.gz,.tgz,application/x-tar"></label>
+      <p class="hint" id="f-image-progress"></p>
+    </div>
+    <div id="imp-server" class="hidden">
+      <label class="wide">镜像包路径
+        <div class="path-pick">
+          <input id="f-image-path" spellcheck="false" placeholder="/opt/images/app.tar">
+          <button type="button" class="btn btn-outline-secondary" id="f-image-path-pick">选择</button>
+        </div>
+      </label>
+      <div id="f-image-browser" class="path-browser hidden"></div>
+      <p class="hint">选择服务器上已有的 .tar / .tar.gz 包，原文件会保留。</p>
+    </div>
   </div>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">导入</button>`);
   $("#m-cancel").onclick = closeModal;
+  const syncMode = () => {
+    const server = document.querySelector('input[name="imp-mode"]:checked')?.value === "server";
+    $("#imp-upload").classList.toggle("hidden", server);
+    $("#imp-server").classList.toggle("hidden", !server);
+  };
+  document.querySelectorAll('input[name="imp-mode"]').forEach((el) => { el.onchange = syncMode; });
+  $("#f-image-path-pick").onclick = () => paintArchiveBrowser({
+    boxId: "f-image-browser",
+    inputId: "f-image-path",
+    path: startDir,
+    fallback: "/opt",
+  });
   bindBusy($("#m-ok"), () => importImage());
 }
 
 async function importImage() {
+  const server = document.querySelector('input[name="imp-mode"]:checked')?.value === "server";
+  if (server) return importImageFromServer();
   const input = $("#f-image-file");
   const file = input && input.files && input.files[0];
   if (!file) return toast("请选择镜像文件", "err");
@@ -2513,8 +2874,196 @@ async function importImage() {
   }
 }
 
-function openRegistryLogin() {
+async function importImageFromServer() {
+  const path = ($("#f-image-path").value || "").trim();
+  if (!path) return toast("请选择服务器上的镜像包", "err");
+  const btn = $("#m-ok");
+  btn.disabled = true;
+  try {
+    const data = await api("/api/images/load-path", { method: "POST", body: { path } });
+    const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+    if (slash > 0) state.lastImageImportDir = path.slice(0, slash);
+    closeModal();
+    if (data.task) {
+      noteTask(data.task);
+      openTaskPanel();
+    }
+    toast("正在导入镜像", "ok");
+  } catch (err) {
+    toast(err.message, "err");
+    btn.disabled = false;
+  }
+}
+
+async function paintArchiveBrowser({ boxId, inputId, path, fallback }) {
+  const box = document.getElementById(boxId);
+  const input = document.getElementById(inputId);
+  if (!box || !input) return;
+  let cur = path || fallback || "/opt";
+  let data;
+  try {
+    data = await api("/api/files?path=" + encodeURIComponent(cur));
+  } catch (err) {
+    if (fallback && cur !== fallback) return paintArchiveBrowser({ boxId, inputId, path: fallback, fallback });
+    toast(err.message, "err");
+    return;
+  }
+  cur = data.path || cur;
+  const parent = data.parent && data.parent !== cur ? data.parent : "";
+  const items = data.items || [];
+  const dirs = items.filter((item) => item.isDir);
+  const files = items.filter((item) => !item.isDir && /\.(tar|tar\.gz|tgz)$/i.test(item.name));
+  const row = (item, icon) => `<button type="button" class="path-browser-item" data-path="${esc(item.path)}" data-dir="${item.isDir ? "1" : "0"}"><i class="bi ${icon}"></i><span>${esc(item.name)}</span></button>`;
+  box.classList.remove("hidden");
+  box.innerHTML = `
+    <div class="path-browser-bar">
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="${boxId}-up" ${parent ? "" : "disabled"}><i class="bi bi-arrow-up"></i></button>
+      <code class="path-browser-cur" title="${esc(cur)}">${esc(cur)}</code>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="${boxId}-close">关闭</button>
+    </div>
+    <div class="path-browser-list">${dirs.map((item) => row(item, "bi-folder2")).join("")}${files.map((item) => row(item, "bi-file-earmark-zip")).join("") || (dirs.length ? "" : `<p class="hint">没有子目录或镜像包</p>`)}</div>`;
+  const up = document.getElementById(boxId + "-up");
+  if (up) bindBusy(up, () => parent && paintArchiveBrowser({ boxId, inputId, path: parent, fallback }));
+  document.getElementById(boxId + "-close").onclick = () => {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+  };
+  box.querySelectorAll("[data-path]").forEach((btn) => {
+    btn.onclick = () => {
+      if (btn.dataset.dir === "1") paintArchiveBrowser({ boxId, inputId, path: btn.dataset.path, fallback });
+      else {
+        input.value = btn.dataset.path;
+        box.classList.add("hidden");
+        box.innerHTML = "";
+      }
+    };
+  });
+}
+
+function openTagImage(ref, tag) {
+  const source = tag && tag !== "<none>" ? tag : (ref || "");
+  if (!source) return;
+  openModal(modalTitle("bi-tag", "添加标签"), `<div class="form">
+    <label class="wide">源镜像<input value="${esc(source)}" readonly></label>
+    <label class="wide">新标签<input id="f-new-tag" placeholder="registry.example.com/ns/app:1.0" spellcheck="false"></label>
+    <p class="hint">只给现有镜像再加一个名字，不会复制镜像内容，也不会推送到仓库。</p>
+  </div>`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">添加</button>`);
+  $("#m-cancel").onclick = closeModal;
+  bindBusy($("#m-ok"), async () => {
+    const target = $("#f-new-tag").value.trim();
+    if (!target) return toast("请填写新标签", "err");
+    try {
+      await api("/api/images/tag", { method: "POST", body: { source, target } });
+      closeModal();
+      toast("已添加标签", "ok");
+      pageImages(false);
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
+}
+
+function joinLines(items) {
+  return (items || []).filter(Boolean).join("\n") || "—";
+}
+
+async function openImageDetail(ref) {
+  if (!ref) return;
+  let detail;
+  try {
+    detail = await api("/api/images/inspect?ref=" + encodeURIComponent(ref));
+  } catch (err) {
+    toast(err.message, "err");
+    return;
+  }
+  const arch = [detail.os, detail.architecture].filter(Boolean).join("/");
+  const block = (title, text) => `<div class="wide"><div class="sub">${esc(title)}</div><pre class="image-detail-pre">${esc(text)}</pre></div>`;
+  openModal(modalTitle("bi-info-circle", "镜像详情"), `<dl class="detail">
+    <div><dt>ID</dt><dd>${esc(detail.id || "—")}</dd></div>
+    <div><dt>标签</dt><dd>${esc((detail.tags || []).join("、") || "—")}</dd></div>
+    <div><dt>Digest</dt><dd>${esc((detail.digests || []).join("、") || "—")}</dd></div>
+    <div><dt>系统 / 架构</dt><dd>${esc(arch || "—")}</dd></div>
+    <div><dt>大小</dt><dd>${esc(fmtBytes(detail.size))}</dd></div>
+    <div><dt>层数</dt><dd>${detail.layers || 0}</dd></div>
+    <div><dt>创建时间</dt><dd>${esc(fmtTime(detail.created))}</dd></div>
+    <div><dt>用户</dt><dd>${esc(detail.user || "—")}</dd></div>
+    <div><dt>工作目录</dt><dd>${esc(detail.workingDir || "—")}</dd></div>
+    <div><dt>入口</dt><dd>${esc(joinLines(detail.entrypoint))}</dd></div>
+    <div><dt>命令</dt><dd>${esc(joinLines(detail.cmd))}</dd></div>
+    <div><dt>暴露端口</dt><dd>${esc((detail.exposedPorts || []).join("、") || "—")}</dd></div>
+    <div><dt>数据卷</dt><dd>${esc((detail.volumes || []).join("、") || "—")}</dd></div>
+    ${detail.author ? `<div><dt>作者</dt><dd>${esc(detail.author)}</dd></div>` : ""}
+  </dl>${block("环境变量", joinLines(detail.env))}`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>`, true);
+  $("#m-cancel").onclick = closeModal;
+}
+
+const containerStateText = {
+  running: "运行中",
+  exited: "已退出",
+  created: "已创建",
+  paused: "已暂停",
+  restarting: "重启中",
+  dead: "已停止",
+};
+
+async function openImageUsers(ref) {
+  if (!ref) return;
+  let data;
+  try {
+    data = await api("/api/images/users?id=" + encodeURIComponent(ref));
+  } catch (err) {
+    toast(err.message, "err");
+    return;
+  }
+  const items = data.items || [];
+  if (!items.length) {
+    toast("没有容器在使用这个镜像", "ok");
+    return;
+  }
+  openModal(modalTitle("bi-box-seam", "谁在用"), `<ul class="prune-list">${items.map((item) => `
+    <li>${esc(item.name || shortId(item.id))} · ${esc(containerStateText[item.state] || item.state || "—")} · ${esc(item.image || "")}</li>`).join("")}</ul>
+    <p class="hint">共 ${items.length} 个容器使用这个镜像。</p>`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button><button type="button" class="btn btn-outline-secondary" id="m-go">打开容器页</button>`);
+  $("#m-cancel").onclick = closeModal;
+  $("#m-go").onclick = () => {
+    closeModal();
+    location.hash = "#/containers";
+  };
+}
+
+async function refreshRegistryButton() {
+  try {
+    const data = await api("/api/images/registries");
+    state.registries = data.items || [];
+  } catch {
+    state.registries = state.registries || [];
+  }
+  const btn = $("#registry-login");
+  if (!btn) return;
+  const n = (state.registries || []).length;
+  btn.innerHTML = `<i class="bi bi-key"></i> 仓库登录${n ? `（${n}）` : ""}`;
+}
+
+function registryListHTML(items) {
+  if (!items.length) return `<p class="hint">当前没有已登录的仓库。登录信息只保存在面板进程内存中，重启后需要重新登录。</p>`;
+  return `<ul class="prune-list">${items.map((item) => `
+    <li class="d-flex align-items-center justify-content-between gap-2">
+      <span>${esc(item.registry)} · ${esc(item.username || "")}</span>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-logout="${esc(item.registry)}">退出</button>
+    </li>`).join("")}</ul>`;
+}
+
+async function openRegistryLogin() {
+  let items = state.registries || [];
+  try {
+    const data = await api("/api/images/registries");
+    items = data.items || [];
+    state.registries = items;
+  } catch {}
   openModal(modalTitle("bi-key", "仓库登录"), `<div class="form">
+    <div class="wide" id="reg-list">${registryListHTML(items)}</div>
     <label class="wide">仓库地址<input id="f-reg" placeholder="docker.io 或 registry.example.com:5000" value="docker.io"></label>
     <label>用户名<input id="f-reg-user" autocomplete="username"></label>
     <label>密码 / Token<input id="f-reg-pass" type="password" autocomplete="current-password"></label>
@@ -2522,6 +3071,8 @@ function openRegistryLogin() {
   </div>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">登录</button>`);
   $("#m-cancel").onclick = closeModal;
+  const list = $("#reg-list");
+  if (list) list.onclick = (event) => logoutRegistry(event);
   bindBusy($("#m-ok"), async () => {
     try {
       const data = await api("/api/images/login", {
@@ -2533,11 +3084,26 @@ function openRegistryLogin() {
         },
       });
       closeModal();
+      refreshRegistryButton();
       toast(`已登录 ${data.registry || "仓库"}`, "ok");
     } catch (err) {
       toast(err.message, "err");
     }
   });
+}
+
+async function logoutRegistry(event) {
+  const btn = event.target.closest("[data-logout]");
+  if (!btn) return;
+  try {
+    await api("/api/images/logout", { method: "POST", body: { registry: btn.dataset.logout } });
+    await refreshRegistryButton();
+    const list = $("#reg-list");
+    if (list) list.innerHTML = registryListHTML(state.registries || []);
+    toast("已退出仓库", "ok");
+  } catch (err) {
+    toast(err.message, "err");
+  }
 }
 
 function openPushImage(ref, tag) {
@@ -4135,10 +4701,6 @@ function formatPathLine(row) {
   return mode + " " + path + " " + upstream;
 }
 
-function isSecretEnvKey(key) {
-  return /pass|secret|token|key|pwd|credential/i.test(String(key || ""));
-}
-
 function lineEditorParsers(kind) {
   if (kind === "ports") return { parse: parsePortLine, format: formatPortLine };
   if (kind === "mounts") return { parse: parseMountLine, format: formatMountLine };
@@ -4191,10 +4753,9 @@ function lineRowHTML(kind, row) {
     </div>`;
   }
   if (kind === "env") {
-    const secret = isSecretEnvKey(row.key);
     return `<div class="line-row" data-kind="env">
       <div class="cell w-lg"><input data-k="key" value="${esc(row.key || "")}" placeholder="TZ" title="变量名"></div>
-      <div class="cell"><input data-k="value" ${secret ? 'type="password"' : 'type="text"'} value="${esc(row.value || "")}" placeholder="Asia/Shanghai" title="值"></div>
+      <div class="cell"><input data-k="value" type="text" value="${esc(row.value || "")}" placeholder="Asia/Shanghai" title="值"></div>
       <button type="button" class="btn btn-sm btn-outline-secondary line-del" data-act="del" title="删除"><i class="bi bi-x-lg"></i></button>
     </div>`;
   }
@@ -4320,13 +4881,6 @@ function bindLineEditor(id, text) {
         btn.innerHTML = '<i class="bi bi-textarea-t"></i> 文本';
       }
     }
-  });
-  root.addEventListener("input", (event) => {
-    const input = event.target.closest('input[data-k="key"]');
-    if (!input || root.dataset.kind !== "env") return;
-    const value = input.closest(".line-row")?.querySelector('input[data-k="value"]');
-    if (!value) return;
-    value.type = isSecretEnvKey(input.value) ? "password" : "text";
   });
   root.addEventListener("change", (event) => {
     const modeEl = event.target.closest('select[data-k="mode"]');

@@ -11,6 +11,48 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func (a *API) inspectImage(c *gin.Context) {
+	ref := strings.TrimSpace(c.Query("ref"))
+	if ref == "" {
+		bad(c, "请选择镜像")
+		return
+	}
+	detail, err := a.docker.InspectImage(c.Request.Context(), ref)
+	if err != nil {
+		if isInputErr(err.Error()) {
+			bad(c, err.Error())
+			return
+		}
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, detail)
+}
+
+func (a *API) imageUsers(c *gin.Context) {
+	id := strings.TrimSpace(c.Query("id"))
+	if id == "" {
+		id = strings.TrimSpace(c.Query("ref"))
+	}
+	if id == "" {
+		bad(c, "请选择镜像")
+		return
+	}
+	items, err := a.docker.ImageUsers(c.Request.Context(), id)
+	if err != nil {
+		if isInputErr(err.Error()) {
+			bad(c, err.Error())
+			return
+		}
+		fail(c, err)
+		return
+	}
+	if items == nil {
+		items = []dockerx.ImageUser{}
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
 func (a *API) listImages(c *gin.Context) {
 	items, err := a.docker.ListImages(c.Request.Context())
 	if err != nil {

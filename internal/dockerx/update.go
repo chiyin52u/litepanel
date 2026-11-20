@@ -267,6 +267,46 @@ func (s *Service) restoreContainer(ctx context.Context, cli *client.Client, id s
 	}
 }
 
+// RecreateContainer rebuilds a container from its current config and local image.
+func (s *Service) RecreateContainer(ctx context.Context, id string, report func(string)) error {
+	cli, err := s.conn(ctx)
+	if err != nil {
+		return err
+	}
+	ins, err := cli.ContainerInspect(ctx, id)
+	if err != nil {
+		return s.wrap(err)
+	}
+	ref := ""
+	if ins.Config != nil {
+		ref = strings.TrimSpace(ins.Config.Image)
+	}
+	if ref == "" {
+		ref = strings.TrimSpace(ins.Image)
+	}
+	if ref == "" {
+		return fmt.Errorf("容器没有可用的镜像")
+	}
+	if report != nil {
+		report("正在按当前配置重建，不拉取镜像")
+	}
+	spec, err := planRecreate(ins, ref)
+	if err != nil {
+		return err
+	}
+	if err := s.swapContainer(ctx, cli, ins, spec); err != nil {
+		return err
+	}
+	if report != nil {
+		if spec.running {
+			report("容器已按原配置重新启动")
+		} else {
+			report("容器已重建，保持停止")
+		}
+	}
+	return nil
+}
+
 func disconnectMissing(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "is not connected") || strings.Contains(msg, "not connected")

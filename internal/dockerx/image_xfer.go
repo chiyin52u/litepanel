@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -37,6 +38,64 @@ func (s *Service) SaveImage(ctx context.Context, ref string) (io.ReadCloser, str
 	return rc, exportFileName(ref), nil
 }
 
+// SaveImageToFile 将镜像导出为 tar 写到 dest（先写临时文件再改名）。
+func (s *Service) SaveImageToFile(ctx context.Context, ref, dest string, report func(string)) error {
+	dest = strings.TrimSpace(dest)
+	if dest == "" {
+		return fmt.Errorf("请选择保存路径")
+	}
+	rc, _, err := s.SaveImage(ctx, ref)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	tmp := dest + ".partial"
+	_ = os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	var written int64
+	var lastReport time.Time
+	buf := make([]byte, 256<<10)
+	for {
+		n, readErr := rc.Read(buf)
+		if n > 0 {
+			if _, err := f.Write(buf[:n]); err != nil {
+				f.Close()
+				_ = os.Remove(tmp)
+				return err
+			}
+			written += int64(n)
+			if report != nil && (lastReport.IsZero() || time.Since(lastReport) >= 700*time.Millisecond) {
+				report(fmt.Sprintf("已写入 %s", formatBytes(written)))
+				lastReport = time.Now()
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			f.Close()
+			_ = os.Remove(tmp)
+			return readErr
+		}
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	_ = os.Remove(dest)
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if report != nil {
+		report(fmt.Sprintf("已保存 %s（%s）", dest, formatBytes(written)))
+	}
+	return nil
+}
+
 func ExportFileName(ref string) string {
 	return exportFileName(ref)
 }
@@ -54,6 +113,19 @@ func exportFileName(ref string) string {
 		name = name[:120]
 	}
 	return name + ".tar"
+}
+
+func formatBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for v := n / unit; v >= unit; v /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
 func (s *Service) LoadImage(ctx context.Context, r io.Reader, report func(string)) error {
