@@ -73,6 +73,25 @@ func (a *API) removeImage(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
+func (a *API) untagImage(c *gin.Context) {
+	var req struct {
+		Tag string `json:"tag"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		bad(c, errBadJSON.Error())
+		return
+	}
+	if err := a.docker.UntagImage(c.Request.Context(), req.Tag); err != nil {
+		if isInputErr(err.Error()) {
+			bad(c, err.Error())
+			return
+		}
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
 func (a *API) pruneImages(c *gin.Context) {
 	result, err := a.docker.PruneImages(c.Request.Context())
 	if err != nil {

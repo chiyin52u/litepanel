@@ -3,6 +3,7 @@ package dockerx
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"sort"
 	"strings"
@@ -113,6 +114,20 @@ func (s *Service) RemoveImage(ctx context.Context, ref string, force bool) error
 		return err
 	}
 	_, err = cli.ImageRemove(ctx, ref, image.RemoveOptions{Force: force, PruneChildren: true})
+	return s.wrap(err)
+}
+
+// UntagImage 删除指定标签。若还有其他标签，镜像本身保留；若是最后一个标签且未被使用，镜像会被删掉。
+func (s *Service) UntagImage(ctx context.Context, tag string) error {
+	tag = strings.TrimSpace(tag)
+	if tag == "" || tag == "<none>" || strings.HasPrefix(tag, "sha256:") {
+		return fmt.Errorf("请选择有效的镜像标签")
+	}
+	cli, err := s.conn(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = cli.ImageRemove(ctx, tag, image.RemoveOptions{Force: false, PruneChildren: false})
 	return s.wrap(err)
 }
 

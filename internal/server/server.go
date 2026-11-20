@@ -101,6 +101,7 @@ func New(st *store.Store, au *auth.Manager, dk *dockerx.Service, cp *compose.Man
 	authed.POST("/images/pull", api.pullImage)
 	authed.POST("/images/prune", api.pruneImages)
 	authed.POST("/images/remove", api.removeImage)
+	authed.POST("/images/untag", api.untagImage)
 	authed.POST("/images/export", api.exportImage)
 	authed.POST("/images/load", api.loadImage)
 	authed.POST("/images/tag", api.tagImage)

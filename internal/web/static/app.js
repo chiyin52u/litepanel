@@ -2250,7 +2250,7 @@ async function pageImages(soft) {
   state.rows = rows;
   if (!soft || !$("#c-body")) {
     $("#content").innerHTML = toolbar("搜索镜像", "拉取镜像") + `
-      <p class="hint">可拉取、导入、导出镜像；登录仓库后可将镜像推送到自定义仓库。右键或「更多」里操作。清理会删除未被容器使用的镜像。</p>
+      <p class="hint">可拉取、导入、导出镜像；登录仓库后可将镜像推送到自定义仓库。同一镜像可有多个标签，可单独删除标签。右键或「更多」里操作。清理会删除未被容器使用的镜像。</p>
       <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
         <th>标签</th><th>ID</th><th>大小</th><th>创建时间</th><th>容器</th><th></th>
       </tr></thead><tbody id="c-body"></tbody></table></div>`;
@@ -2276,11 +2276,19 @@ function imagePrimaryRef(row) {
   return tags[0] || row.id || "";
 }
 
+function imageNamedTags(row) {
+  return (row.tags || []).filter((tag) => tag && tag !== "<none>");
+}
+
 function paintImages() {
   paintSimple(state.rows, 6, (row) => {
     const ref = imagePrimaryRef(row);
+    const tags = imageNamedTags(row);
+    const tagOps = tags.length
+      ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="untag" data-ref="${esc(row.id)}"><i class="bi bi-tags"></i> 删除标签</button>`
+      : "";
     return `<tr class="ctx-row" data-ref="${esc(row.id)}" data-tag="${esc(ref)}">
-    <td>${(row.tags || []).map(esc).join("<br>")}</td>
+    <td>${(row.tags || []).map(esc).join("<br>") || "—"}</td>
     <td title="${esc(row.id)}">${esc(shortId(row.id))}</td>
     <td>${esc(fmtBytes(row.size))}</td>
     <td>${esc(fmtTime(row.created))}</td>
@@ -2288,7 +2296,8 @@ function paintImages() {
     <td class="ops">${moreMenu(`
       <button type="button" class="btn btn-sm btn-outline-secondary" data-act="export" data-ref="${esc(row.id)}" data-tag="${esc(ref)}"><i class="bi bi-download"></i> 导出下载</button>
       <button type="button" class="btn btn-sm btn-outline-secondary" data-act="push" data-ref="${esc(row.id)}" data-tag="${esc(ref)}"><i class="bi bi-cloud-upload"></i> 推送</button>
-      <button type="button" class="btn btn-sm btn-outline-danger" data-act="remove" data-ref="${esc(row.id)}"><i class="bi bi-trash"></i> 删除</button>
+      ${tagOps}
+      <button type="button" class="btn btn-sm btn-outline-danger" data-act="remove" data-ref="${esc(row.id)}"><i class="bi bi-trash"></i> 删除镜像</button>
     `)}</td>
   </tr>`;
   }, "没有镜像", true);
@@ -2333,10 +2342,13 @@ async function submitPrune() {
 function onImageContextMenu(event) {
   const row = event.target.closest("tr.ctx-row");
   if (!row || !row.dataset.ref) return;
+  const img = (state.rows || []).find((item) => item.id === row.dataset.ref);
+  const hasTags = img && imageNamedTags(img).length;
   openCtxMenu(event, row, `
     <button type="button" class="btn btn-sm btn-outline-secondary" data-act="export" data-ref="${esc(row.dataset.ref)}" data-tag="${esc(row.dataset.tag || "")}"><i class="bi bi-download"></i> 导出下载</button>
     <button type="button" class="btn btn-sm btn-outline-secondary" data-act="push" data-ref="${esc(row.dataset.ref)}" data-tag="${esc(row.dataset.tag || "")}"><i class="bi bi-cloud-upload"></i> 推送</button>
-    <button type="button" class="btn btn-sm btn-outline-danger" data-act="remove" data-ref="${esc(row.dataset.ref)}"><i class="bi bi-trash"></i> 删除</button>
+    ${hasTags ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="untag" data-ref="${esc(row.dataset.ref)}"><i class="bi bi-tags"></i> 删除标签</button>` : ""}
+    <button type="button" class="btn btn-sm btn-outline-danger" data-act="remove" data-ref="${esc(row.dataset.ref)}"><i class="bi bi-trash"></i> 删除镜像</button>
   `, (btn) => runImageAct(btn.dataset.act, btn.dataset.ref, btn.dataset.tag));
 }
 
@@ -2349,17 +2361,68 @@ function onImageClick(event) {
 function runImageAct(act, ref, tag) {
   if (act === "export") return exportImage(ref || tag);
   if (act === "push") return openPushImage(ref, tag);
+  if (act === "untag") return openUntagImage(ref);
   if (act === "remove") return removeImage(ref);
 }
 
 async function removeImage(ref) {
   if (!ref) return;
   return withBusyKey(`image:remove:${ref}`, async () => {
-    if (!await confirmBox("删除这个镜像？被容器使用时会强制删除。")) return;
+    if (!await confirmBox("删除这个镜像及其全部标签？被容器使用时会强制删除。")) return;
     try {
       await api("/api/images/remove", { method: "POST", body: { ref, force: true } });
       toast("已删除", "ok");
       pageImages(false);
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
+}
+
+function openUntagImage(ref) {
+  const row = (state.rows || []).find((item) => item.id === ref);
+  if (!row) return;
+  const tags = imageNamedTags(row);
+  if (!tags.length) return toast("该镜像没有可删除的标签", "err");
+  if (tags.length === 1) return untagImage(tags[0], "");
+  renderUntagModal(ref, tags);
+}
+
+function renderUntagModal(imageId, tags) {
+  openModal(
+    modalTitle("bi-tags", "删除标签"),
+    `<p class="hint">删除标签不会影响其它标签。若删掉最后一个标签且镜像未被容器使用，镜像本身也会被清理。</p>
+     <ul class="prune-list">${tags.map((tag) => `
+       <li class="d-flex align-items-center justify-content-between gap-2">
+         <span>${esc(tag)}</span>
+         <button type="button" class="btn btn-sm btn-outline-danger" data-untag="${esc(tag)}"><i class="bi bi-x-lg"></i> 删除</button>
+       </li>`).join("")}</ul>`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>`
+  );
+  $("#m-cancel").onclick = closeModal;
+  $("#modal-body").onclick = (event) => {
+    const btn = event.target.closest("[data-untag]");
+    if (!btn) return;
+    untagImage(btn.dataset.untag, imageId);
+  };
+}
+
+async function untagImage(tag, imageId) {
+  if (!tag) return;
+  return withBusyKey(`image:untag:${tag}`, async () => {
+    if (!await confirmBox(`删除标签「${tag}」？若这是最后一个标签且未被使用，镜像也会被删除。`)) return;
+    try {
+      await api("/api/images/untag", { method: "POST", body: { tag } });
+      toast("已删除标签", "ok");
+      await pageImages(false);
+      if (!imageId) {
+        closeModal();
+        return;
+      }
+      const img = (state.rows || []).find((item) => item.id === imageId);
+      const left = img ? imageNamedTags(img) : [];
+      if (left.length > 1) renderUntagModal(imageId, left);
+      else closeModal();
     } catch (err) {
       toast(err.message, "err");
     }

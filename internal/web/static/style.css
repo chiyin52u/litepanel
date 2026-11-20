@@ -1012,6 +1012,8 @@ tr.row-warn td { background: color-mix(in srgb, #f0d9a8 28%, transparent); }
   margin: 0;
 }
 .prune-list { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.prune-list li.d-flex { list-style: none; margin-left: -18px; padding: 6px 0; border-bottom: 1px solid var(--border, #e5e7eb); }
+.prune-list li.d-flex:last-child { border-bottom: 0; }
 .cleanup-list { display: grid; gap: 8px; }
 .cleanup-item {
   display: grid;
