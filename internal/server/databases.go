@@ -129,7 +129,7 @@ func (a *API) joinDatabases(c *gin.Context) {
 		if item.Joined {
 			continue
 		}
-		if err := a.docker.ConnectNetwork(c.Request.Context(), databases.Network, item.ID); err != nil {
+		if err := a.docker.ConnectNetwork(c.Request.Context(), databases.Network, item.ID, ""); err != nil {
 			fail(c, err)
 			return
 		}
@@ -268,7 +268,7 @@ func (a *API) joinDatabase(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	if err := a.docker.ConnectNetwork(c.Request.Context(), databases.Network, item.ID); err != nil {
+	if err := a.docker.ConnectNetwork(c.Request.Context(), databases.Network, item.ID, ""); err != nil {
 		fail(c, err)
 		return
 	}

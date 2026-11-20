@@ -3142,41 +3142,76 @@ function openPushImage(ref, tag) {
   });
 }
 
+const builtinNetworks = new Set(["bridge", "host", "none", "nat", "litepanel"]);
+
+function networkAttachable(name) {
+  return name !== "host" && name !== "none";
+}
+
 async function pageNetworks() {
   let rows = [];
   try { rows = (await api("/api/networks")).items || []; }
   catch (err) { $("#content").innerHTML = banner(err.message); return; }
   state.rows = rows;
   $("#content").innerHTML = toolbar("搜索网络", "创建网络") + `
-    <p class="hint">右键自定义网络可删除。系统网络 bridge / host / none / litepanel 不能删除。</p>
+    <p class="hint">点容器数可看谁在用。右键或「更多」可查看详情、接入或断开容器。系统网络 bridge / host / none / litepanel 不能删除。</p>
     <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
-      <th>名称</th><th>驱动</th><th>子网</th><th>网关</th><th>容器</th><th>范围</th>
+      <th>名称</th><th>驱动</th><th>子网</th><th>网关</th><th>容器</th><th>范围</th><th></th>
     </tr></thead><tbody id="c-body"></tbody></table></div>`;
   $("#reload").onclick = pageNetworks;
   bindBusy($("#create"), () => openNetwork());
   $("#q").oninput = paintNetworks;
+  $("#c-table").onclick = onNetworkClick;
   $("#c-table").oncontextmenu = onNetworkContextMenu;
   hideCtxMenu();
   paintNetworks();
 }
 
+function networkMenuHTML(row) {
+  const id = esc(row.id);
+  const name = esc(row.name);
+  const canDelete = !builtinNetworks.has(row.name);
+  const attach = networkAttachable(row.name);
+  return `
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="detail" data-id="${id}" data-name="${name}"><i class="bi bi-info-circle"></i> 详情</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="users" data-id="${id}" data-name="${name}"><i class="bi bi-box-seam"></i> 谁在用</button>
+    ${attach ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="connect" data-id="${id}" data-name="${name}"><i class="bi bi-plugin"></i> 接入容器</button>` : ""}
+    ${canDelete ? `<button type="button" class="btn btn-sm btn-outline-danger" data-act="remove" data-id="${id}" data-name="${name}"><i class="bi bi-trash"></i> 删除</button>` : ""}`;
+}
+
 function paintNetworks() {
-  const builtin = new Set(["bridge", "host", "none", "nat", "litepanel"]);
-  paintSimple(state.rows, 6, (row) => {
-    const canDelete = !builtin.has(row.name);
-    return `<tr class="${canDelete ? "ctx-row" : ""}" data-id="${esc(row.id)}" data-name="${esc(row.name)}" data-can-delete="${canDelete ? "1" : "0"}">
-    <td class="name">${esc(row.name)}</td><td>${esc(row.driver)}</td><td>${esc(row.subnet || "—")}</td>
-    <td>${esc(row.gateway || "—")}</td><td>${row.containers}</td><td>${esc(row.scope)}</td>
+  paintSimple(state.rows, 7, (row) => {
+    const used = `<button type="button" class="btn btn-link btn-sm p-0" data-act="users" data-id="${esc(row.id)}" data-name="${esc(row.name)}">${Number(row.containers) || 0}</button>`;
+    return `<tr class="ctx-row" data-id="${esc(row.id)}" data-name="${esc(row.name)}">
+    <td class="name">${esc(row.name)}${row.internal ? ` <span class="sub">内部</span>` : ""}</td>
+    <td>${esc(row.driver)}</td><td>${esc(row.subnet || "—")}</td>
+    <td>${esc(row.gateway || "—")}</td><td>${used}</td><td>${esc(row.scope)}</td>
+    <td class="ops">${moreMenu(networkMenuHTML(row))}</td>
   </tr>`;
   }, "没有网络", true);
 }
 
 function onNetworkContextMenu(event) {
-  const row = event.target.closest("tr.ctx-row");
-  if (!row || row.dataset.canDelete !== "1") return;
-  openCtxMenu(event, row,
-    `<button type="button" class="btn btn-sm btn-outline-danger" data-id="${esc(row.dataset.id)}" data-name="${esc(row.dataset.name)}"><i class="bi bi-trash"></i> 删除</button>`,
-    (btn) => removeNetwork(btn.dataset.id, btn.dataset.name));
+  const rowEl = event.target.closest("tr.ctx-row");
+  if (!rowEl || !rowEl.dataset.id) return;
+  const row = (state.rows || []).find((item) => item.id === rowEl.dataset.id) || {
+    id: rowEl.dataset.id,
+    name: rowEl.dataset.name,
+  };
+  openCtxMenu(event, rowEl, networkMenuHTML(row), (btn) => runNetworkAct(btn.dataset.act, btn.dataset.id, btn.dataset.name));
+}
+
+function onNetworkClick(event) {
+  const btn = event.target.closest("[data-act]");
+  if (!btn || !btn.dataset.act) return;
+  runNetworkAct(btn.dataset.act, btn.dataset.id, btn.dataset.name);
+}
+
+function runNetworkAct(act, id, name) {
+  if (act === "detail") return openNetworkDetail(id);
+  if (act === "users") return openNetworkUsers(id, name);
+  if (act === "connect") return openNetworkConnect(id, name);
+  if (act === "remove") return removeNetwork(id, name);
 }
 
 async function removeNetwork(id, name) {
@@ -3209,6 +3244,143 @@ function openNetwork() {
       toast("网络已创建", "ok");
       pageNetworks();
     } catch (err) { toast(err.message, "err"); }
+  });
+}
+
+async function openNetworkDetail(id) {
+  if (!id) return;
+  let detail;
+  try {
+    detail = await api("/api/networks/" + encodeURIComponent(id));
+  } catch (err) {
+    toast(err.message, "err");
+    return;
+  }
+  const members = detail.members || [];
+  const memberHTML = members.length
+    ? `<ul class="prune-list">${members.map((item) => `
+        <li>${esc(item.name || shortId(item.id))} · ${esc(item.ipv4 || "无 IP")} · ${esc(containerStateText[item.state] || item.state || "—")}</li>`).join("")}</ul>`
+    : `<p class="hint">还没有容器接入。</p>`;
+  openModal(modalTitle("bi-info-circle", "网络详情 · " + (detail.name || "")), `<dl class="detail">
+    <div><dt>名称</dt><dd>${esc(detail.name || "—")}</dd></div>
+    <div><dt>ID</dt><dd>${esc(detail.id || "—")}</dd></div>
+    <div><dt>驱动</dt><dd>${esc(detail.driver || "—")}</dd></div>
+    <div><dt>范围</dt><dd>${esc(detail.scope || "—")}</dd></div>
+    <div><dt>子网</dt><dd>${esc(detail.subnet || "—")}</dd></div>
+    <div><dt>网关</dt><dd>${esc(detail.gateway || "—")}</dd></div>
+    <div><dt>IP 范围</dt><dd>${esc(detail.ipRange || "—")}</dd></div>
+    <div><dt>内部网络</dt><dd>${detail.internal ? "是" : "否"}</dd></div>
+    <div><dt>IPv6</dt><dd>${detail.enableIPv6 ? "开启" : "关闭"}</dd></div>
+    <div><dt>创建时间</dt><dd>${esc(fmtTime(detail.created))}</dd></div>
+    <div><dt>容器数</dt><dd>${members.length}</dd></div>
+  </dl>
+  <div class="wide"><div class="sub">接入的容器</div>${memberHTML}</div>`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>
+     ${networkAttachable(detail.name) ? `<button type="button" class="btn btn-outline-secondary" id="m-connect"><i class="bi bi-plugin"></i> 接入容器</button>` : ""}`, true);
+  $("#m-cancel").onclick = closeModal;
+  if ($("#m-connect")) $("#m-connect").onclick = () => openNetworkConnect(detail.id || id, detail.name);
+}
+
+async function openNetworkUsers(id, name) {
+  if (!id) return;
+  let detail;
+  try {
+    detail = await api("/api/networks/" + encodeURIComponent(id));
+  } catch (err) {
+    toast(err.message, "err");
+    return;
+  }
+  const members = detail.members || [];
+  const title = "谁在用 · " + (detail.name || name || "");
+  if (!members.length) {
+    openModal(modalTitle("bi-box-seam", title), `<p class="hint">还没有容器接入这个网络。</p>`,
+      `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>
+       ${networkAttachable(detail.name || name) ? `<button type="button" class="btn btn-success" id="m-connect">接入容器</button>` : ""}`);
+    $("#m-cancel").onclick = closeModal;
+    if ($("#m-connect")) $("#m-connect").onclick = () => openNetworkConnect(detail.id || id, detail.name || name);
+    return;
+  }
+  const canDetach = networkAttachable(detail.name || name);
+  openModal(modalTitle("bi-box-seam", title), `<ul class="prune-list" id="net-users">${members.map((item) => `
+    <li class="d-flex align-items-center justify-content-between gap-2">
+      <span>${esc(item.name || shortId(item.id))} · ${esc(item.ipv4 || "无 IP")} · ${esc(containerStateText[item.state] || item.state || "—")}</span>
+      ${canDetach ? `<button type="button" class="btn btn-sm btn-outline-danger" data-disconnect="${esc(item.id)}" data-cname="${esc(item.name || shortId(item.id))}"><i class="bi bi-x-lg"></i> 断开</button>` : ""}
+    </li>`).join("")}</ul>
+    <p class="hint">共 ${members.length} 个容器接入。</p>`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>
+     <button type="button" class="btn btn-outline-secondary" id="m-go">打开容器页</button>
+     ${canDetach ? `<button type="button" class="btn btn-success" id="m-connect">接入容器</button>` : ""}`);
+  $("#m-cancel").onclick = closeModal;
+  $("#m-go").onclick = () => {
+    closeModal();
+    location.hash = "#/containers";
+  };
+  if ($("#m-connect")) $("#m-connect").onclick = () => openNetworkConnect(detail.id || id, detail.name || name);
+  const list = $("#net-users");
+  if (list) {
+    list.onclick = async (event) => {
+      const btn = event.target.closest("[data-disconnect]");
+      if (!btn) return;
+      if (!await confirmBox(`把 ${btn.dataset.cname} 从网络 ${detail.name || name} 断开？`)) return;
+      try {
+        await api("/api/networks/" + encodeURIComponent(detail.id || id) + "/disconnect", {
+          method: "POST",
+          body: { container: btn.dataset.disconnect, force: true },
+        });
+        toast("已断开", "ok");
+        openNetworkUsers(detail.id || id, detail.name || name);
+        pageNetworks();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    };
+  }
+}
+
+async function openNetworkConnect(id, name) {
+  if (!id) return;
+  let containers = [];
+  let detail;
+  try {
+    [containers, detail] = await Promise.all([
+      api("/api/containers").then((data) => data.items || []),
+      api("/api/networks/" + encodeURIComponent(id)).catch(() => ({ members: [] })),
+    ]);
+  } catch (err) {
+    toast(err.message, "err");
+    return;
+  }
+  const attached = new Set((detail.members || []).map((item) => item.id));
+  const choices = containers.filter((row) => {
+    if (attached.has(row.id)) return false;
+    if ((row.networks || []).includes(detail.name || name)) return false;
+    if (row.networkMode === "host" || row.networkMode === "none") return false;
+    return true;
+  });
+  const options = choices.length
+    ? choices.map((row) => `<option value="${esc(row.id)}">${esc(row.name || shortId(row.id))} · ${esc(row.state || "")}</option>`).join("")
+    : `<option value="">没有可接入的容器</option>`;
+  openModal(modalTitle("bi-plugin", "接入容器 · " + (detail.name || name || "")), `<div class="form">
+    <label class="wide">容器<select id="f-net-c">${options}</select></label>
+    <label class="wide">固定 IPv4（可选）<input id="f-net-ip" placeholder="例如 172.18.0.20，留空由 Docker 分配" spellcheck="false"></label>
+    <p class="hint">host / none 模式的容器不能再接入其它网络。接入 litepanel 后可用容器名互通。</p>
+  </div>`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok" ${choices.length ? "" : "disabled"}>接入</button>`);
+  $("#m-cancel").onclick = closeModal;
+  bindBusy($("#m-ok"), async () => {
+    const container = $("#f-net-c").value.trim();
+    if (!container) return toast("请选择容器", "err");
+    try {
+      await api("/api/networks/" + encodeURIComponent(id) + "/connect", {
+        method: "POST",
+        body: { container, ipv4: $("#f-net-ip").value.trim() },
+      });
+      closeModal();
+      toast("已接入网络", "ok");
+      pageNetworks();
+    } catch (err) {
+      toast(err.message, "err");
+    }
   });
 }
 

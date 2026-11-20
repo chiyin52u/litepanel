@@ -155,6 +155,19 @@ func (a *API) listNetworks(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
+func (a *API) inspectNetwork(c *gin.Context) {
+	detail, err := a.docker.InspectNetwork(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		if isInputErr(err.Error()) {
+			bad(c, err.Error())
+			return
+		}
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, detail)
+}
+
 func (a *API) createNetwork(c *gin.Context) {
 	var req struct {
 		Name    string `json:"name"`
@@ -178,6 +191,46 @@ func (a *API) createNetwork(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"id": id})
+}
+
+func (a *API) connectNetwork(c *gin.Context) {
+	var req struct {
+		Container string `json:"container"`
+		IPv4      string `json:"ipv4"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		bad(c, errBadJSON.Error())
+		return
+	}
+	if err := a.docker.ConnectNetwork(c.Request.Context(), c.Param("id"), req.Container, req.IPv4); err != nil {
+		if isInputErr(err.Error()) {
+			bad(c, err.Error())
+			return
+		}
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (a *API) disconnectNetwork(c *gin.Context) {
+	var req struct {
+		Container string `json:"container"`
+		Force     bool   `json:"force"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		bad(c, errBadJSON.Error())
+		return
+	}
+	if err := a.docker.DisconnectNetwork(c.Request.Context(), c.Param("id"), req.Container, req.Force); err != nil {
+		if isInputErr(err.Error()) {
+			bad(c, err.Error())
+			return
+		}
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 func (a *API) removeNetwork(c *gin.Context) {

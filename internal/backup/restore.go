@@ -519,7 +519,7 @@ func restoreContainer(ctx context.Context, opts RestoreOptions, work string, spe
 		if err := opts.Docker.EnsureNetwork(ctx, netName); err != nil {
 			return fmt.Errorf("容器 %s 网络 %s: %w", spec.Name, netName, err)
 		}
-		if err := opts.Docker.ConnectNetwork(ctx, netName, result.ID); err != nil {
+		if err := opts.Docker.ConnectNetwork(ctx, netName, result.ID, ""); err != nil {
 			msg := err.Error()
 			if strings.Contains(msg, "already") {
 				continue

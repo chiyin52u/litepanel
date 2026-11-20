@@ -119,6 +119,9 @@ func New(st *store.Store, au *auth.Manager, dk *dockerx.Service, cp *compose.Man
 
 	authed.GET("/networks", api.listNetworks)
 	authed.POST("/networks", api.createNetwork)
+	authed.GET("/networks/:id", api.inspectNetwork)
+	authed.POST("/networks/:id/connect", api.connectNetwork)
+	authed.POST("/networks/:id/disconnect", api.disconnectNetwork)
 	authed.DELETE("/networks/:id", api.removeNetwork)
 
 	authed.GET("/databases", api.listDatabases)

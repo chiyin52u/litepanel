@@ -493,7 +493,7 @@ func originDenied(origin, action string) string {
 }
 
 func isInputErr(msg string) bool {
-	for _, key := range []string{"不能为空", "不合法", "格式", "只允许", "只支持", "本地没有镜像", "请选择", "必须", "挂载", "本地挂载"} {
+	for _, key := range []string{"不能为空", "不合法", "格式", "只允许", "只支持", "本地没有镜像", "请选择", "必须", "挂载", "本地挂载", "不能把", "不能从", "网络不存在"} {
 		if strings.Contains(msg, key) {
 			return true
 		}
