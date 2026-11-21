@@ -5124,11 +5124,11 @@ function bindLineEditor(id, text) {
         raw.value = lineEditorSerialize(root);
         raw.classList.remove("hidden");
         rows.classList.add("hidden");
-        btn.innerHTML = '<i class="bi bi-list-ul"></i> 行编辑';
+        btn.innerHTML = '<i class="bi bi-list-ul"></i>';
       } else {
         lineEditorRender(root, raw.value);
         rows.classList.remove("hidden");
-        btn.innerHTML = '<i class="bi bi-textarea-t"></i> 文本';
+        btn.innerHTML = '<i class="bi bi-textarea-t"></i>';
       }
     }
   });
