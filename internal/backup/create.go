@@ -25,6 +25,7 @@ type CreateOptions struct {
 	IncludeCT      bool
 	IncludeNet     bool
 	IncludeCompose bool
+	IncludeVol     bool
 	Report         func(string)
 }
 
@@ -142,9 +143,21 @@ func Create(ctx context.Context, opts CreateOptions) (Info, error) {
 		inc.Compose = projects
 	}
 
+	packedVolumes := map[string]bool{}
+	if opts.IncludeVol {
+		opts.report("正在备份命名卷")
+		vols, packed, err := packVolumes(ctx, tw, opts)
+		if err != nil {
+			cleanup()
+			return Info{}, err
+		}
+		inc.Volumes = vols
+		packedVolumes = packed
+	}
+
 	if opts.IncludeCT {
 		opts.report("正在备份独立容器")
-		names, err := packContainers(ctx, tw, opts)
+		names, err := packContainers(ctx, tw, opts, packedVolumes)
 		if err != nil {
 			cleanup()
 			return Info{}, err
@@ -333,7 +346,41 @@ func packCompose(tw *tar.Writer, root string) ([]string, error) {
 	return names, nil
 }
 
-func packContainers(ctx context.Context, tw *tar.Writer, opts CreateOptions) ([]string, error) {
+func packVolumes(ctx context.Context, tw *tar.Writer, opts CreateOptions) ([]string, map[string]bool, error) {
+	items, err := opts.Docker.ListVolumes(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	metas := make([]VolumeMeta, 0)
+	packed := map[string]bool{}
+	names := make([]string, 0)
+	for _, item := range items {
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			continue
+		}
+		if item.Driver != "" && item.Driver != "local" {
+			continue
+		}
+		mp := strings.TrimSpace(item.Mountpoint)
+		if mp == "" {
+			continue
+		}
+		opts.report("正在打包命名卷 " + name)
+		if err := addDir(tw, "volumes/"+name, mp, nil); err != nil {
+			return nil, nil, err
+		}
+		metas = append(metas, VolumeMeta{Name: name, Driver: item.Driver})
+		packed[name] = true
+		names = append(names, name)
+	}
+	if err := writeJSON(tw, "volumes.json", metas); err != nil {
+		return nil, nil, err
+	}
+	return names, packed, nil
+}
+
+func packContainers(ctx context.Context, tw *tar.Writer, opts CreateOptions, packedVolumes map[string]bool) ([]string, error) {
 	items, err := opts.Docker.ListContainers(ctx)
 	if err != nil {
 		return nil, err
@@ -364,7 +411,7 @@ func packContainers(ctx context.Context, tw *tar.Writer, opts CreateOptions) ([]
 				if name == "" {
 					name = m.Source
 				}
-				if name != "" {
+				if name != "" && !packedVolumes[name] {
 					notes = append(notes, "命名卷未打包: "+name+" -> "+m.Destination)
 				}
 				continue

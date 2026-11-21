@@ -49,6 +49,7 @@ func (a *API) createBackup(c *gin.Context) {
 		Containers *bool `json:"containers"`
 		Networks   *bool `json:"networks"`
 		Compose    *bool `json:"compose"`
+		Volumes    *bool `json:"volumes"`
 	}
 	_ = c.ShouldBindJSON(&req)
 	flag := func(v *bool) bool {
@@ -64,7 +65,7 @@ func (a *API) createBackup(c *gin.Context) {
 			Paths: a.backupPaths(), Docker: a.docker,
 			IncludeGateway: flag(req.Gateway), IncludeDB: flag(req.Databases),
 			IncludeCT: flag(req.Containers), IncludeNet: flag(req.Networks),
-			IncludeCompose: flag(req.Compose), Report: report,
+			IncludeCompose: flag(req.Compose), IncludeVol: flag(req.Volumes), Report: report,
 		})
 		return err
 	})

@@ -135,6 +135,9 @@ func New(st *store.Store, au *auth.Manager, dk *dockerx.Service, cp *compose.Man
 
 	authed.GET("/volumes", api.listVolumes)
 	authed.POST("/volumes", api.createVolume)
+	authed.GET("/volumes/:name", api.inspectVolume)
+	authed.GET("/volumes/:name/files", api.listVolumeFiles)
+	authed.POST("/volumes/:name/export", api.exportVolumeLocal)
 	authed.DELETE("/volumes/:name", api.removeVolume)
 
 	authed.GET("/compose", api.listCompose)

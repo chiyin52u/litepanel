@@ -305,6 +305,7 @@ function noteTask(task, announce) {
       if (task.page === "compose") pageCompose();
       if (task.page === "databases") pageDatabases();
       if (task.page === "files") pageFiles();
+      if (task.page === "volumes") pageVolumes();
       if (task.page === "backup") pageBackup();
     }
   }
@@ -3460,9 +3461,9 @@ async function pageVolumes() {
   try { rows = (await api("/api/volumes")).items || []; }
   catch (err) { $("#content").innerHTML = banner(err.message); return; }
   state.rows = rows;
-  $("#content").innerHTML = toolbar("搜索存储卷", "创建存储卷", "创建后使用 local 驱动。删除前请确认没有容器仍在使用该卷。") + `
+  $("#content").innerHTML = toolbar("搜索存储卷", "创建存储卷", "创建后使用 local 驱动。可查看谁在用、浏览卷内容并导出。删除前请确认没有容器仍在使用。") + `
     <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
-      <th>名称</th><th>驱动</th><th>挂载点</th><th>创建时间</th><th></th>
+      <th>名称</th><th>驱动</th><th>大小</th><th>容器</th><th>创建时间</th><th></th>
     </tr></thead><tbody id="c-body"></tbody></table></div>`;
   $("#reload").onclick = pageVolumes;
   bindBusy($("#create"), () => openVolume());
@@ -3472,27 +3473,51 @@ async function pageVolumes() {
 }
 
 function paintVolumes() {
-  paintSimple(state.rows, 5, (row) => `<tr>
-    <td class="name">${esc(row.name)}</td><td>${esc(row.driver)}</td><td>${esc(row.mountpoint)}</td><td>${esc(fmtTime(row.created))}</td>
-    <td><button type="button" class="btn btn-sm btn-outline-danger" data-name="${esc(row.name)}">删除</button></td>
+  paintSimple(state.rows, 6, (row) => `<tr class="ctx-row" data-vol="${esc(row.name)}">
+    <td class="name">${esc(row.name)}</td>
+    <td>${esc(row.driver || "local")}</td>
+    <td>${esc(fmtBytes(row.size || 0))}</td>
+    <td>${row.containers ? `<button type="button" class="btn btn-sm btn-link p-0" data-act="users" data-name="${esc(row.name)}">${row.containers}</button>` : "0"}</td>
+    <td>${esc(fmtTime(row.created))}</td>
+    <td class="ops">
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-act="detail" data-name="${esc(row.name)}" title="详情" aria-label="详情"><i class="bi bi-info-circle"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-act="browse" data-name="${esc(row.name)}" title="浏览" aria-label="浏览"><i class="bi bi-folder2-open"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-act="export" data-name="${esc(row.name)}" title="导出" aria-label="导出"><i class="bi bi-download"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-danger btn-icon" data-act="del" data-name="${esc(row.name)}" title="删除" aria-label="删除"><i class="bi bi-trash"></i></button>
+    </td>
   </tr>`, "没有存储卷", true);
 }
 
 async function onVolumeClick(event) {
-  const btn = event.target.closest("[data-name]");
+  const btn = event.target.closest("button[data-act]");
   if (!btn) return;
-  return runBusy(btn, async () => withBusyKey(`volume:del:${btn.dataset.name}`, async () => {
-    if (!await confirmBox(`删除存储卷 ${btn.dataset.name}？卷里的数据会丢失。`)) return;
+  const name = btn.dataset.name;
+  const act = btn.dataset.act;
+  return runBusy(btn, async () => {
+    if (act === "users" || act === "detail") return openVolumeDetail(name);
+    if (act === "browse") return openVolumeBrowse(name);
+    if (act === "export") return openVolumeExport(name);
+    if (act === "del") return deleteVolume(name);
+  });
+}
+
+async function deleteVolume(name) {
+  return withBusyKey(`volume:del:${name}`, async () => {
+    const row = (state.rows || []).find((item) => item.name === name);
+    const used = row && row.containers > 0;
+    if (!await confirmBox(used
+      ? `存储卷 ${name} 仍有 ${row.containers} 个容器在使用。强制删除会丢失数据，确定继续？`
+      : `删除存储卷 ${name}？卷里的数据会丢失。`)) return;
     try {
-      await api("/api/volumes/" + encodeURIComponent(btn.dataset.name) + "?force=1", { method: "DELETE" });
+      await api("/api/volumes/" + encodeURIComponent(name) + "?force=1", { method: "DELETE" });
       toast("已删除", "ok");
       pageVolumes();
     } catch (err) { toast(err.message, "err"); }
-  }));
+  });
 }
 
 function openVolume() {
-  openModal(modalTitle("bi-hdd", "创建存储卷"), `<form class="form"><label>名称<input id="f-name" placeholder="app_data"></label>
+  openModal(modalTitle("bi-hdd", "创建存储卷", "使用 local 驱动。创建后可挂载到容器，或在此浏览与导出内容。"), `<form class="form"><label>名称<input id="f-name" placeholder="app_data"></label>
     </form>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">创建</button>`);
   $("#m-cancel").onclick = closeModal;
@@ -3503,6 +3528,124 @@ function openVolume() {
       toast("存储卷已创建", "ok");
       pageVolumes();
     } catch (err) { toast(err.message, "err"); }
+  });
+}
+
+async function openVolumeDetail(name) {
+  let detail;
+  try { detail = await api("/api/volumes/" + encodeURIComponent(name)); }
+  catch (err) { toast(err.message, "err"); return; }
+  const users = detail.users || [];
+  const userList = users.length
+    ? `<ul class="prune-list">${users.map((item) => `
+        <li>${esc(item.name || shortId(item.id))} · ${esc(item.destination || "—")}${item.rw === false ? " · 只读" : ""} · ${esc(containerStateText[item.state] || item.state || "—")}</li>`).join("")}</ul>`
+    : `<p class="hint">还没有容器使用这个卷</p>`;
+  openModal(modalTitle("bi-hdd", "存储卷 · " + name, `大小 ${fmtBytes(detail.size || 0)} · 引用 ${detail.refCount || 0}`), `<dl class="detail">
+    <div><dt>驱动</dt><dd>${esc(detail.driver || "local")}</dd></div>
+    <div><dt>挂载点</dt><dd>${esc(detail.mountpoint || "—")}</dd></div>
+    <div><dt>范围</dt><dd>${esc(detail.scope || "—")}</dd></div>
+    <div><dt>创建时间</dt><dd>${esc(fmtTime(detail.created))}</dd></div>
+    <div><dt>大小</dt><dd>${esc(fmtBytes(detail.size || 0))}</dd></div>
+  </dl>
+  <h3 class="proc-title">谁在用</h3>${userList}`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>
+     <button type="button" class="btn btn-outline-secondary btn-icon" id="m-browse" title="浏览" aria-label="浏览"><i class="bi bi-folder2-open"></i></button>
+     <button type="button" class="btn btn-outline-secondary" id="m-go">打开容器页</button>`, true);
+  $("#m-cancel").onclick = closeModal;
+  $("#m-browse").onclick = () => openVolumeBrowse(name);
+  $("#m-go").onclick = () => { closeModal(); location.hash = "#/containers"; };
+}
+
+async function openVolumeBrowse(name, path = "") {
+  let data;
+  try {
+    data = await api("/api/volumes/" + encodeURIComponent(name) + "/files?path=" + encodeURIComponent(path || ""));
+  } catch (err) {
+    toast(err.message, "err");
+    return;
+  }
+  const crumbs = (data.crumbs || []).map((c) =>
+    `<button type="button" class="btn btn-sm btn-link p-0" data-vol-path="${esc(c.path || "")}">${esc(c.name)}</button>`
+  ).join(' <span class="muted">/</span> ');
+  const items = data.items || [];
+  const rows = items.map((item) => {
+    const icon = item.isDir ? "bi-folder2" : "bi-file-earmark";
+    const open = item.isDir
+      ? `<button type="button" class="btn btn-sm btn-link p-0" data-vol-path="${esc(item.path)}"><i class="bi ${icon}"></i> ${esc(item.name)}</button>`
+      : `<span><i class="bi ${icon}"></i> ${esc(item.name)}</span>`;
+    return `<tr>
+      <td>${open}</td>
+      <td>${item.isDir ? "—" : esc(fmtBytes(item.size))}</td>
+      <td class="sub">${esc(fmtTime(item.modTime))}</td>
+    </tr>`;
+  }).join("") || emptyCell(3, "空目录", "bi-folder2-open");
+  openModal(modalTitle("bi-folder2-open", "浏览 · " + name), `
+    <div class="toolbar filebar">
+      <div class="crumbs">${crumbs}</div>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="vol-export" title="导出整卷" aria-label="导出整卷"><i class="bi bi-download"></i></button>
+    </div>
+    <div class="table-wrap"><table class="table table-hover table-sm mb-0"><thead><tr>
+      <th>名称</th><th>大小</th><th>修改时间</th>
+    </tr></thead><tbody id="vol-files">${rows}</tbody></table></div>`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>`, true);
+  $("#m-cancel").onclick = closeModal;
+  $("#vol-export").onclick = () => openVolumeExport(name);
+  const go = (rel) => openVolumeBrowse(name, rel || "");
+  document.querySelectorAll("#modal [data-vol-path]").forEach((btn) => {
+    btn.onclick = () => go(btn.dataset.volPath || "");
+  });
+}
+
+function openVolumeExport(name) {
+  const startDir = state.lastVolumeExportDir || state.filePath || "/opt";
+  openModal(modalTitle("bi-download", "导出卷 · " + name, "将卷内容打包为 tar.gz，保存到服务器目录。进度在任务中心查看。"), `<div class="form">
+    <label class="wide">保存目录
+      <div class="path-pick">
+        <input id="f-vol-export-dir" value="${esc(startDir)}" spellcheck="false" placeholder="/opt">
+        <button type="button" class="btn btn-outline-secondary btn-icon" id="f-vol-export-pick" title="选择目录" aria-label="选择目录"><i class="bi bi-folder2-open"></i></button>
+      </div>
+    </label>
+    <div id="f-vol-export-browser" class="path-browser hidden"></div>
+    <label class="wide">文件名<input id="f-vol-export-name" value="${esc(name + ".tar.gz")}" spellcheck="false"></label>
+    <label class="check"><input type="checkbox" id="f-vol-export-force"> 若文件已存在则覆盖</label>
+  </div>`,
+    `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button>
+     <button type="button" class="btn btn-success" id="m-ok">导出</button>`);
+  $("#m-cancel").onclick = closeModal;
+  $("#f-vol-export-pick").onclick = () => {
+    const start = ($("#f-vol-export-dir").value || "").trim() || startDir;
+    paintDirBrowser({
+      boxId: "f-vol-export-browser",
+      inputId: "f-vol-export-dir",
+      path: start,
+      fallback: "/opt",
+    });
+  };
+  bindBusy($("#m-ok"), async () => {
+    const dir = ($("#f-vol-export-dir").value || "").trim();
+    const fileName = ($("#f-vol-export-name").value || "").trim();
+    if (!dir) return toast("请选择保存目录", "err");
+    if (!fileName) return toast("请填写文件名", "err");
+    try {
+      const data = await api("/api/volumes/" + encodeURIComponent(name) + "/export", {
+        method: "POST",
+        body: {
+          dir,
+          name: fileName,
+          force: !!( $("#f-vol-export-force") && $("#f-vol-export-force").checked ),
+        },
+      });
+      state.lastVolumeExportDir = dir;
+      closeModal();
+      if (data.task) {
+        noteTask(data.task);
+        openTaskPanel();
+      }
+      toast(data.path ? `正在导出到 ${data.path}` : "正在导出卷", "ok");
+    } catch (err) {
+      toast(err.message, "err");
+    }
   });
 }
 
@@ -6051,6 +6194,7 @@ function backupIncludes(m) {
   if ((inc.containers || []).length) parts.push(`容器 ${inc.containers.length}`);
   if ((inc.networks || []).length) parts.push(`网络 ${inc.networks.length}`);
   if ((inc.compose || []).length) parts.push(`Compose ${inc.compose.length}`);
+  if ((inc.volumes || []).length) parts.push(`命名卷 ${inc.volumes.length}`);
   if (inc.acme) parts.push("证书");
   return parts.join(" · ") || "—";
 }
@@ -6062,7 +6206,7 @@ async function pageBackup() {
   const items = data.items || [];
   state.rows = items;
   $("#content").innerHTML = `<div class="toolbar">
-    ${pageHelp(`备份包含网关配置与站点、数据库数据目录、Redis 容器配置（不含 Redis 数据）、独立容器与 bind 挂载、网络和 Compose。不包含面板账号与 JWT、镜像层、命名卷数据。命名卷请自行在卷管理中备份。目录：${data.dir || ""}`)}
+    ${pageHelp(`备份可包含网关、数据库（Redis 仅配置）、独立容器与 bind、网络、Compose，以及勾选的命名卷数据。不包含面板账号与 JWT、镜像层。目录：${data.dir || ""}`)}
     <span class="spacer"></span>
     <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="reload" title="刷新" aria-label="刷新"><i class="bi bi-arrow-clockwise"></i></button>
     <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="upload-backup" title="上传备份" aria-label="上传备份"><i class="bi bi-upload"></i></button>
@@ -6100,10 +6244,11 @@ async function pageBackup() {
 }
 
 function openCreateBackup() {
-  openModal(modalTitle("bi-archive", "创建备份", "备份在后台进行。数据库备份时会短暂停止对应容器以保证数据一致。"), `<div class="form">
+  openModal(modalTitle("bi-archive", "创建备份", "备份在后台进行。数据库备份时会短暂停止对应容器以保证数据一致。命名卷按挂载点打包，体积可能较大。"), `<div class="form">
     <label class="check"><input type="checkbox" id="bk-gw" checked>网关 / 站点 / OpenResty / 证书</label>
     <label class="check"><input type="checkbox" id="bk-db" checked>数据库（含 Redis 配置，不含 Redis 数据）</label>
     <label class="check"><input type="checkbox" id="bk-ct" checked>独立容器与本地挂载</label>
+    <label class="check"><input type="checkbox" id="bk-vol" checked>命名卷数据</label>
     <label class="check"><input type="checkbox" id="bk-net" checked>自定义网络</label>
     <label class="check"><input type="checkbox" id="bk-cp" checked>Compose 项目</label>
   </div>`,
@@ -6117,6 +6262,7 @@ function openCreateBackup() {
           gateway: $("#bk-gw").checked,
           databases: $("#bk-db").checked,
           containers: $("#bk-ct").checked,
+          volumes: $("#bk-vol").checked,
           networks: $("#bk-net").checked,
           compose: $("#bk-cp").checked,
         },

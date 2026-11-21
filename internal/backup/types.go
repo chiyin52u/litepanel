@@ -28,6 +28,12 @@ type Includes struct {
 	Containers []string `json:"containers"`
 	Networks   []string `json:"networks"`
 	Compose    []string `json:"compose"`
+	Volumes    []string `json:"volumes,omitempty"`
+}
+
+type VolumeMeta struct {
+	Name   string `json:"name"`
+	Driver string `json:"driver"`
 }
 
 type Info struct {

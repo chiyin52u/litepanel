@@ -126,13 +126,18 @@ func Restore(ctx context.Context, opts RestoreOptions) error {
 		}
 	}
 
-	// 5. Bind mounts for containers
+	// 5. Named volumes (before containers so mounts have data)
+	if err := restoreVolumes(ctx, opts, work); err != nil {
+		return err
+	}
+
+	// 6. Bind mounts for containers
 	bindsDir := filepath.Join(work, "binds")
 	if st, err := os.Stat(bindsDir); err == nil && st.IsDir() {
 		opts.report("正在恢复容器挂载目录")
 	}
 
-	// 6. Containers
+	// 7. Containers
 	if _, err := os.Stat(filepath.Join(work, "containers.json")); err == nil {
 		var specs []ContainerSpec
 		if err := readJSONFile(filepath.Join(work, "containers.json"), &specs); err != nil {
@@ -146,7 +151,7 @@ func Restore(ctx context.Context, opts RestoreOptions) error {
 		}
 	}
 
-	// 7. Compose
+	// 8. Compose
 	if _, err := os.Stat(filepath.Join(work, "compose")); err == nil {
 		opts.report("正在恢复 Compose 项目")
 		entries, err := os.ReadDir(filepath.Join(work, "compose"))
@@ -180,12 +185,63 @@ func Restore(ctx context.Context, opts RestoreOptions) error {
 		}
 	}
 
-	// 8. Gateway reload（配置已落盘且容器在跑时尽量重载）
+	// 9. Gateway reload（配置已落盘且容器在跑时尽量重载）
 	if err := reloadGatewayBestEffort(ctx, opts); err != nil {
 		opts.report("网关重载跳过: " + err.Error())
 	}
 
 	opts.report("恢复完成")
+	return nil
+}
+
+func restoreVolumes(ctx context.Context, opts RestoreOptions, work string) error {
+	srcRoot := filepath.Join(work, "volumes")
+	st, err := os.Stat(srcRoot)
+	if err != nil || !st.IsDir() {
+		return nil
+	}
+	metas := []VolumeMeta{}
+	_ = readJSONFile(filepath.Join(work, "volumes.json"), &metas)
+	byName := map[string]VolumeMeta{}
+	for _, m := range metas {
+		byName[m.Name] = m
+	}
+	entries, err := os.ReadDir(srcRoot)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		driver := "local"
+		if m, ok := byName[name]; ok && m.Driver != "" {
+			driver = m.Driver
+		}
+		opts.report("正在恢复命名卷 " + name)
+		if err := opts.Docker.CreateVolume(ctx, name, driver); err != nil {
+			msg := err.Error()
+			if !strings.Contains(msg, "already") && !strings.Contains(msg, "exists") && !strings.Contains(msg, "已存在") {
+				return fmt.Errorf("创建卷 %s: %w", name, err)
+			}
+		}
+		detail, err := opts.Docker.InspectVolume(ctx, name)
+		if err != nil {
+			return fmt.Errorf("检查卷 %s: %w", name, err)
+		}
+		mp := strings.TrimSpace(detail.Mountpoint)
+		if mp == "" {
+			return fmt.Errorf("卷 %s 没有挂载点", name)
+		}
+		src := filepath.Join(srcRoot, name)
+		if err := os.MkdirAll(mp, 0o755); err != nil {
+			return err
+		}
+		if err := copyTree(src, mp); err != nil {
+			return fmt.Errorf("恢复卷 %s: %w", name, err)
+		}
+	}
 	return nil
 }
 
