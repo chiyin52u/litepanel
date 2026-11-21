@@ -304,7 +304,7 @@ func EnsureLayout(root, www string) error {
 			return err
 		}
 	}
-	return nil
+	return EnsureDefaultPages(root)
 }
 
 func WriteConf(path string, settings Settings) error {

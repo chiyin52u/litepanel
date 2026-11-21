@@ -215,15 +215,8 @@ func (m *Manager) createStatic(spec Spec) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(host, 0o755); err != nil {
+	if err := EnsureStaticPages(host, name); err != nil {
 		return "", err
-	}
-	index := filepath.Join(host, "index.html")
-	if _, err := os.Stat(index); os.IsNotExist(err) {
-		page := fmt.Sprintf("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head><meta charset=\"utf-8\"><title>%s</title></head>\n<body><h1>%s</h1><p>把网站文件放在这个目录。</p></body>\n</html>\n", name, name)
-		if err := os.WriteFile(index, []byte(page), 0o644); err != nil {
-			return "", err
-		}
 	}
 	if err := m.writeCerts(name, spec); err != nil {
 		return "", err
@@ -320,21 +313,29 @@ func (m *Manager) Update(name string, spec Spec) error {
 			return err
 		}
 		root := site.Target
+		hostRoot := site.RootHost
 		if strings.TrimSpace(spec.Root) != "" {
 			host, container, err := m.resolveStaticRoot(site.Name, spec.Root)
 			if err != nil {
 				return err
 			}
-			if err := os.MkdirAll(host, 0o755); err != nil {
-				return err
-			}
+			hostRoot = host
 			root = container
 		} else if root == "" {
-			_, container, err := m.staticPaths(site.Name)
+			host, container, err := m.staticPaths(site.Name)
 			if err != nil {
 				return err
 			}
+			hostRoot = host
 			root = container
+		}
+		if hostRoot == "" && site.RootHost != "" {
+			hostRoot = site.RootHost
+		}
+		if hostRoot != "" {
+			if err := EnsureStaticPages(hostRoot, displayName(site)); err != nil {
+				return err
+			}
 		}
 		opt, err := prepareOptions(KindStatic, displayName(site), spec.Options, site.Options)
 		if err != nil {

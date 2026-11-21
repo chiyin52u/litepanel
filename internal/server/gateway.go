@@ -26,6 +26,7 @@ func noteGateway(c *gin.Context, action, name string) {
 
 func (a *API) gatewayPage(c *gin.Context) {
 	mgr := gatewayManager()
+	_ = gateway.EnsureDefaultPages(gateway.OpenRestyRoot())
 	sites, err := mgr.List()
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"status": gatewayDown(err.Error()), "sites": []gateway.Site{}, "upstreams": []dockerx.Upstream{}})
@@ -146,6 +147,24 @@ func (a *API) gatewayGet(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, presentSite(site))
+}
+
+func (a *API) ensureSitePages(c *gin.Context) {
+	mgr := gatewayManager()
+	pages, err := mgr.EnsureSitePages(c.Param("name"))
+	if err != nil {
+		if isInputErr(err.Error()) || strings.Contains(err.Error(), "只有静态") || strings.Contains(err.Error(), "不存在") {
+			bad(c, err.Error())
+			return
+		}
+		fail(c, err)
+		return
+	}
+	if _, _, err := a.reloadGateway(c.Request.Context()); err != nil {
+		c.JSON(http.StatusOK, gin.H{"pages": pages, "reloadError": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"pages": pages, "reloaded": true})
 }
 
 func (a *API) gatewaySave(c *gin.Context) {

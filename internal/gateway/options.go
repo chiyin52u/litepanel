@@ -891,7 +891,12 @@ func staticApp(root string, https bool, opt Options, authFile string) string {
 	fmt.Fprintf(&b, "    location / {\n%s%s%s        try_files %s;\n    }\n", guard, auto, htmlHeaders, tryFiles)
 	if opt.SPA {
 		b.WriteString("    error_page 404 /index.html;\n")
+	} else {
+		b.WriteString("    error_page 404 /404.html;\n")
 	}
+	b.WriteString("    error_page 500 502 503 504 /50x.html;\n")
+	b.WriteString("    location = /404.html {\n" + guard + "    }\n")
+	b.WriteString("    location = /50x.html {\n" + guard + "    }\n")
 	return b.String()
 }
 

@@ -175,6 +175,7 @@ func New(st *store.Store, au *auth.Manager, dk *dockerx.Service, cp *compose.Man
 	authed.POST("/gateway/reload", api.gatewayReload)
 	authed.POST("/gateway/sites", api.gatewayCreate)
 	authed.GET("/gateway/sites/:name", api.gatewayGet)
+	authed.POST("/gateway/sites/:name/pages", api.ensureSitePages)
 	authed.PUT("/gateway/sites/:name", api.gatewaySave)
 	authed.GET("/gateway/certificates", api.gatewayCertificates)
 	authed.POST("/gateway/sites/:name/certificate", api.gatewayCertificate)

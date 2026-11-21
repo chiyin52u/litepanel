@@ -4933,6 +4933,9 @@ async function pageGateway() {
 function gatewayMoreHTML(site) {
   const name = esc(site.name);
   return `
+    ${site.kind === "static" ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-page="index" data-site="${name}"><i class="bi bi-file-earmark-richtext"></i> 编辑首页</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-page="notFound" data-site="${name}"><i class="bi bi-file-earmark-excel"></i> 编辑 404</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-page="error" data-site="${name}"><i class="bi bi-file-earmark-medical"></i> 编辑 50x</button>` : ""}
     ${site.kind === "static" && site.rootHost ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-files="${esc(site.rootHost)}"><i class="bi bi-folder2-open"></i> 文件</button>` : ""}
     ${(site.managed && (site.kind === "static" || site.kind === "proxy")) ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-cert="${name}"><i class="bi bi-shield-lock"></i> 证书</button>` : ""}
     <button type="button" class="btn btn-sm btn-outline-secondary" data-view="${name}"><i class="bi bi-file-earmark-code"></i> 查看</button>
@@ -4991,6 +4994,7 @@ async function openOpenRestySettings() {
     installed ? `<button type="button" class="btn btn-outline-secondary" id="or-restart-now"><i class="bi bi-arrow-repeat"></i> 重启容器</button>` : "",
     `<button type="button" class="btn btn-success" id="m-save"><i class="bi bi-check-lg"></i> 保存</button>`,
   ].join("");
+  const pages = data.pages || {};
   openModal(modalTitle("bi-gear", "OpenResty 设置"), formShell([
     {
       id: "base",
@@ -5005,6 +5009,20 @@ async function openOpenRestySettings() {
           <option value="no">不自动重启</option>
         </select></label>
         <label class="wide">额外发布端口<textarea id="or-ports" class="code" spellcheck="false" placeholder="10000-20000">${esc(s.publishPorts || "")}</textarea></label>`,
+    },
+    {
+      id: "pages",
+      icon: "bi-file-earmark-richtext",
+      label: "默认页",
+      help: "未匹配到站点时（例如直接访问 IP）显示这些页面。保存 HTML 后立即生效，无需重建容器。目录：" + (data.htmlRoot || ""),
+      html: `<div class="wide field-block">
+          <div class="ops" style="justify-content:flex-start;flex-wrap:wrap;gap:8px">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="or-edit-index" ${pages.index ? "" : "disabled"}><i class="bi bi-house"></i> 编辑首页</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="or-edit-404" ${pages.notFound ? "" : "disabled"}><i class="bi bi-file-earmark-excel"></i> 编辑 404</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="or-edit-50x" ${pages.error ? "" : "disabled"}><i class="bi bi-file-earmark-medical"></i> 编辑 50x</button>
+          </div>
+          <p class="hint">文件：index.html / 404.html / 50x.html</p>
+        </div>`,
     },
     {
       id: "perf",
@@ -5048,6 +5066,9 @@ async function openOpenRestySettings() {
   $("#m-cancel").onclick = closeModal;
   bindBusy($("#m-save"), () => saveOpenRestySettings());
   if ($("#or-restart-now")) bindBusy($("#or-restart-now"), () => restartOpenResty());
+  if ($("#or-edit-index")) bindBusy($("#or-edit-index"), () => openOpenRestyPage("index"));
+  if ($("#or-edit-404")) bindBusy($("#or-edit-404"), () => openOpenRestyPage("notFound"));
+  if ($("#or-edit-50x")) bindBusy($("#or-edit-50x"), () => openOpenRestyPage("error"));
 }
 
 function numValue(id) {
@@ -6047,7 +6068,38 @@ async function openCertificate(name) {
   });
 }
 
+async function openGatewaySitePage(siteName, pageKey) {
+  return withBusyKey(`gateway:page:${siteName}:${pageKey}`, async () => {
+    try {
+      const data = await api("/api/gateway/sites/" + encodeURIComponent(siteName) + "/pages", { method: "POST", body: {} });
+      const path = data.pages && data.pages[pageKey];
+      if (!path) return toast("页面路径不可用", "err");
+      if (data.reloadError) toast("页面已准备，但重载失败：" + data.reloadError, "err");
+      await editRemoteFile(path);
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
+}
+
+async function openOpenRestyPage(pageKey) {
+  return withBusyKey(`openresty:page:${pageKey}`, async () => {
+    try {
+      const data = await api("/api/gateway/openresty");
+      const path = data.pages && data.pages[pageKey];
+      if (!path) return toast("页面路径不可用", "err");
+      await editRemoteFile(path);
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
+}
+
 async function onGatewayClick(event) {
+  const pageBtn = event.target.closest("[data-page][data-site]");
+  if (pageBtn) {
+    return openGatewaySitePage(pageBtn.dataset.site, pageBtn.dataset.page);
+  }
   const cert = event.target.closest("[data-cert]");
   if (cert) {
     openCertificate(cert.dataset.cert);

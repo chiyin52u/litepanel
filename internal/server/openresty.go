@@ -16,14 +16,19 @@ import (
 )
 
 func (a *API) getOpenResty(c *gin.Context) {
-	settings, err := gateway.LoadSettings(gateway.OpenRestyRoot())
+	root := gateway.OpenRestyRoot()
+	settings, err := gateway.LoadSettings(root)
 	if err != nil {
 		fail(c, err)
 		return
 	}
+	_ = gateway.EnsureDefaultPages(root)
 	state, err := a.docker.OpenRestyState(c.Request.Context(), gatewayContainer())
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"installed": false, "running": false, "error": err.Error(), "settings": settings})
+		c.JSON(http.StatusOK, gin.H{
+			"installed": false, "running": false, "error": err.Error(), "settings": settings,
+			"htmlRoot": gateway.HTMLRoot(root), "pages": gateway.DefaultPagePaths(root),
+		})
 		return
 	}
 	if state.Installed {
@@ -37,7 +42,10 @@ func (a *API) getOpenResty(c *gin.Context) {
 			settings.NetworkMode = state.NetworkMode
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"installed": state.Installed, "running": state.Running, "settings": settings})
+	c.JSON(http.StatusOK, gin.H{
+		"installed": state.Installed, "running": state.Running, "settings": settings,
+		"htmlRoot": gateway.HTMLRoot(root), "pages": gateway.DefaultPagePaths(root),
+	})
 }
 
 func (a *API) installOpenResty(c *gin.Context) {
