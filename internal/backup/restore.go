@@ -180,7 +180,56 @@ func Restore(ctx context.Context, opts RestoreOptions) error {
 		}
 	}
 
+	// 8. Gateway reload（配置已落盘且容器在跑时尽量重载）
+	if err := reloadGatewayBestEffort(ctx, opts); err != nil {
+		opts.report("网关重载跳过: " + err.Error())
+	}
+
 	opts.report("恢复完成")
+	return nil
+}
+
+func reloadGatewayBestEffort(ctx context.Context, opts RestoreOptions) error {
+	if opts.Docker == nil {
+		return nil
+	}
+	name := gatewayContainerName()
+	detail, err := opts.Docker.InspectContainer(ctx, name)
+	if err != nil {
+		return nil
+	}
+	if detail.State != "running" {
+		return nil
+	}
+	opts.report("正在重载网关")
+	testCmd := "if command -v openresty >/dev/null 2>&1; then openresty -t" +
+		"; elif [ -x /usr/local/openresty/bin/openresty ]; then /usr/local/openresty/bin/openresty -t" +
+		"; else nginx -t; fi"
+	res, err := opts.Docker.Exec(ctx, name, testCmd, false)
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		msg := strings.TrimSpace(res.Output)
+		if msg == "" {
+			msg = "OpenResty 配置检查失败"
+		}
+		return fmt.Errorf("%s", msg)
+	}
+	reloadCmd := "if command -v openresty >/dev/null 2>&1; then openresty -s reload" +
+		"; elif [ -x /usr/local/openresty/bin/openresty ]; then /usr/local/openresty/bin/openresty -s reload" +
+		"; else nginx -s reload; fi"
+	res, err = opts.Docker.Exec(ctx, name, reloadCmd, false)
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		msg := strings.TrimSpace(res.Output)
+		if msg == "" {
+			msg = "OpenResty 重载失败"
+		}
+		return fmt.Errorf("%s", msg)
+	}
 	return nil
 }
 

@@ -5076,7 +5076,7 @@ function lineEditorRender(root, text) {
   }
   rows.classList.remove("hidden");
   const textBtn = root.querySelector('[data-act="text"]');
-  if (textBtn) textBtn.innerHTML = '<i class="bi bi-textarea-t"></i> 文本';
+  if (textBtn) textBtn.innerHTML = '<i class="bi bi-textarea-t"></i>';
 }
 
 function bindLineEditor(id, text) {
@@ -6162,7 +6162,7 @@ async function deleteBackup(id) {
 
 async function restoreBackup(id) {
   return withBusyKey(`backup:restore:${id}`, async () => {
-    if (!await confirmBox(`用备份 ${id} 恢复到本机？同名容器与数据目录会被替换，请确认当前环境可覆盖。`)) return;
+    if (!await confirmBox(`用备份 ${id} 恢复到本机？同名容器、站点与数据目录会被替换。不含 Redis 数据、镜像层与面板登录凭据。请确认当前环境可覆盖。`)) return;
     try {
       const data = await api("/api/backups/" + encodeURIComponent(id) + "/restore", { method: "POST" });
       noteTask(data.task);
