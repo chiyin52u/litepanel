@@ -21,6 +21,9 @@ const state = {
   cmSaving: false,
   composeCm: null,
   composeDirty: false,
+  composeServices: [],
+  composeRows: [],
+  gatewaySites: [],
   containersFp: "",
   panelName: "LitePanel",
   rowFold: {},
@@ -518,6 +521,8 @@ function openLogViewer(opts) {
   const title = opts.title || "日志";
   const backLabel = opts.onBack ? "返回" : "关闭";
   const useXterm = typeof Terminal === "function";
+  const tailChoices = opts.tailChoices || [200, 400, 800];
+  const defaultTail = opts.defaultTail || 400;
   stopLogLive();
   disposeTerminal();
   openModal(modalTitle("bi-terminal", title, "靠近底部时自动跟随新日志。清空显示只隐藏此前内容，不删除磁盘日志。"), `
@@ -528,11 +533,10 @@ function openLogViewer(opts) {
           <input type="search" id="log-filter" class="log-filter" placeholder="过滤关键字" autocomplete="off">
         </div>
         <div class="log-options">
+          ${opts.extraOptions || ""}
           <label class="log-tail">行数
             <select id="log-tail">
-              <option value="200">200</option>
-              <option value="400" selected>400</option>
-              <option value="800">800</option>
+              ${tailChoices.map((n) => `<option value="${n}"${n === defaultTail ? " selected" : ""}>${n}</option>`).join("")}
             </select>
           </label>
           ${useXterm ? "" : `<label class="check log-wrap"><input type="checkbox" id="log-wrap" checked> 换行</label>`}
@@ -1746,6 +1750,27 @@ function composeFileName(name) {
   return /\.ya?ml$/i.test(base) ? base : base + ".yml";
 }
 
+function composeProjectNameOK(name) {
+  return /^[a-z0-9][a-z0-9_-]{0,62}$/.test(String(name || "").trim());
+}
+
+function composeProjectNameHint() {
+  return "须小写字母、数字、下划线或中横线，并以字母或数字开头（Docker Compose 限制，不能大写）";
+}
+
+function guardComposeProjectName(raw) {
+  const name = String(raw || "").trim();
+  if (!name) {
+    toast("请填写项目名称", "err");
+    return "";
+  }
+  if (!composeProjectNameOK(name)) {
+    toast(composeProjectNameHint(), "err");
+    return "";
+  }
+  return name;
+}
+
 async function openExportCompose() {
   const ids = Object.keys(state.picked);
   if (!ids.length) {
@@ -1762,7 +1787,7 @@ async function openExportCompose() {
   state.exportOverwrite = "";
   disposeCodeMirror();
   openModal(modalTitle("bi-filetype-yml", "打包 Compose", `已选 ${ids.length} 个容器。同名容器还在运行时，直接启动会因为名称冲突失败。`), `<form class="form" id="export-form">
-      <label>项目名称<input id="f-name" value="export" maxlength="63"></label>
+      <label><span class="label-text">项目名称${pageHelp(composeProjectNameHint())}</span><input id="f-name" value="export" maxlength="63" spellcheck="false" placeholder="export"></label>
       <div id="cm-host" class="cm-host cm-host-modal"></div>
     </form>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button>
@@ -1775,13 +1800,22 @@ async function openExportCompose() {
   });
   state.cmDirty = false;
   setTimeout(() => state.cm && state.cm.focus(), 0);
+  const exportName = $("#f-name");
+  if (exportName) {
+    exportName.oninput = () => {
+      const v = exportName.value.trim();
+      exportName.classList.toggle("is-invalid", v.length > 0 && !composeProjectNameOK(v));
+      exportName.title = v && !composeProjectNameOK(v) ? composeProjectNameHint() : "";
+    };
+  }
   $("#m-cancel").onclick = closeModal;
   bindBusy($("#m-down"), () => downloadText(composeFileName($("#f-name").value), state.cm ? state.cm.getValue() : ""));
   bindBusy($("#m-save"), () => saveExportedCompose());
 }
 
 async function saveExportedCompose() {
-  const name = $("#f-name").value.trim();
+  const name = guardComposeProjectName($("#f-name").value);
+  if (!name) return;
   const content = state.cm ? state.cm.getValue() : "";
   try {
     const items = (await api("/api/compose")).items || [];
@@ -3461,7 +3495,7 @@ async function pageVolumes() {
   try { rows = (await api("/api/volumes")).items || []; }
   catch (err) { $("#content").innerHTML = banner(err.message); return; }
   state.rows = rows;
-  $("#content").innerHTML = toolbar("搜索存储卷", "创建存储卷", "创建后使用 local 驱动。可查看谁在用、浏览卷内容并导出。删除前请确认没有容器仍在使用。") + `
+  $("#content").innerHTML = toolbar("搜索存储卷", "创建存储卷", "创建后使用 local 驱动。右键或操作列可查看谁在用、浏览、导出。删除前请确认没有容器仍在使用。") + `
     <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
       <th>名称</th><th>驱动</th><th>大小</th><th>容器</th><th>创建时间</th><th></th>
     </tr></thead><tbody id="c-body"></tbody></table></div>`;
@@ -3469,23 +3503,36 @@ async function pageVolumes() {
   bindBusy($("#create"), () => openVolume());
   $("#q").oninput = paintVolumes;
   $("#c-table").onclick = onVolumeClick;
+  $("#c-table").oncontextmenu = onVolumeContextMenu;
+  hideCtxMenu();
   paintVolumes();
 }
 
+function volumeMenuHTML(name) {
+  const n = esc(name);
+  return `
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="detail" data-name="${n}"><i class="bi bi-info-circle"></i> 详情</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="users" data-name="${n}"><i class="bi bi-box-seam"></i> 谁在用</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="browse" data-name="${n}"><i class="bi bi-folder2-open"></i> 浏览</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="export" data-name="${n}"><i class="bi bi-download"></i> 导出</button>
+    <button type="button" class="btn btn-sm btn-outline-danger" data-act="del" data-name="${n}"><i class="bi bi-trash"></i> 删除</button>`;
+}
+
 function paintVolumes() {
-  paintSimple(state.rows, 6, (row) => `<tr class="ctx-row" data-vol="${esc(row.name)}">
+  paintSimple(state.rows, 6, (row) => `<tr class="ctx-row" data-vol="${esc(row.name)}" data-name="${esc(row.name)}">
     <td class="name">${esc(row.name)}</td>
     <td>${esc(row.driver || "local")}</td>
     <td>${esc(fmtBytes(row.size || 0))}</td>
     <td>${row.containers ? `<button type="button" class="btn btn-sm btn-link p-0" data-act="users" data-name="${esc(row.name)}">${row.containers}</button>` : "0"}</td>
     <td>${esc(fmtTime(row.created))}</td>
-    <td class="ops">
-      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-act="detail" data-name="${esc(row.name)}" title="详情" aria-label="详情"><i class="bi bi-info-circle"></i></button>
-      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-act="browse" data-name="${esc(row.name)}" title="浏览" aria-label="浏览"><i class="bi bi-folder2-open"></i></button>
-      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-act="export" data-name="${esc(row.name)}" title="导出" aria-label="导出"><i class="bi bi-download"></i></button>
-      <button type="button" class="btn btn-sm btn-outline-danger btn-icon" data-act="del" data-name="${esc(row.name)}" title="删除" aria-label="删除"><i class="bi bi-trash"></i></button>
-    </td>
+    <td class="ops">${moreMenu(volumeMenuHTML(row.name))}</td>
   </tr>`, "没有存储卷", true);
+}
+
+function onVolumeContextMenu(event) {
+  const rowEl = event.target.closest("tr.ctx-row");
+  if (!rowEl || !rowEl.dataset.name) return;
+  openCtxMenu(event, rowEl, volumeMenuHTML(rowEl.dataset.name), (btn) => onVolumeClick({ target: btn }));
 }
 
 async function onVolumeClick(event) {
@@ -3662,53 +3709,98 @@ networks:
     driver: bridge
 `;
 
+function composeStatusLine(st) {
+  if (!st) return "状态未知";
+  const parts = [`${st.running || 0} 运行`, `${st.stopped || 0} 停止`];
+  if (st.healthy) parts.push(`健康 ${st.healthy}`);
+  if (st.unhealthy) parts.push(`异常 ${st.unhealthy}`);
+  if (!st.total) return "尚未启动";
+  return parts.join(" · ");
+}
+
+function composeStateText(state) {
+  const map = {
+    running: "运行中", exited: "已停止", created: "已创建", paused: "已暂停",
+    restarting: "重启中", dead: "已终止", removing: "删除中", missing: "未创建",
+  };
+  return map[String(state || "").toLowerCase()] || (state || "—");
+}
+
+function composeHealthText(health) {
+  const h = String(health || "").toLowerCase();
+  if (h === "healthy") return "健康";
+  if (h === "unhealthy") return "异常";
+  if (h === "starting") return "检查中";
+  return health ? health : "—";
+}
+
 async function pageCompose() {
   disposeComposeEditor();
   let items = [];
   try { items = (await api("/api/compose")).items || []; }
   catch (err) { $("#content").innerHTML = banner(err.message); return; }
+  state.composeRows = items;
   $("#content").innerHTML = `<div class="split">
     <div class="split-side">
       <div class="compose-side-actions">
         <button type="button" class="btn btn-sm btn-success btn-icon" id="new-compose" title="新建项目" aria-label="新建项目"><i class="bi bi-plus-lg"></i></button>
         <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="upload-compose" title="上传编排" aria-label="上传编排"><i class="bi bi-upload"></i></button>
-        ${pageHelp("选择左侧项目编辑编排，或新建 / 上传 docker-compose.yml。保存后可启动、停止或删除。")}
+        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="reload-compose" title="刷新状态" aria-label="刷新状态"><i class="bi bi-arrow-clockwise"></i></button>
+        ${pageHelp("左侧可看运行/停止与健康概况。保存与启动前会校验 YAML。可对单个服务启动、停止、重启、拉取与看日志。")}
       </div>
       <div id="compose-list"></div>
     </div>
     <div class="split-main" id="compose-editor"><div class="editor"><p class="hint"><i class="bi bi-stack"></i> 选择左侧项目，或新建一份编排。</p></div></div>
   </div>`;
-  $("#compose-list").innerHTML = items.map((item) => `<button type="button" class="project" data-name="${esc(item.name)}"><strong><i class="bi bi-filetype-yml"></i> ${esc(item.name)}</strong><div class="sub">${esc(fmtTime(item.updatedAt))}</div></button>`).join("") || `<p class="hint">还没有项目</p>`;
-  bindBusy($("#new-compose"), () => showComposeEditor("", composeTemplate, true));
+  paintComposeList(items);
+  bindBusy($("#new-compose"), () => showComposeEditor("", composeTemplate, true, []));
   bindBusy($("#upload-compose"), () => openComposeUploadModal());
+  bindBusy($("#reload-compose"), () => pageCompose());
   $("#compose-list").onclick = async (event) => {
     const btn = event.target.closest("[data-name]");
     if (!btn) return;
     try {
       const item = await api("/api/compose/" + encodeURIComponent(btn.dataset.name));
-      showComposeEditor(item.name, item.content, false);
+      showComposeEditor(item.name, item.content, false, item.services || []);
     } catch (err) { toast(err.message, "err"); }
   };
 }
 
-function showComposeEditor(name, content, fresh) {
+function paintComposeList(items) {
+  $("#compose-list").innerHTML = (items || []).map((item) => {
+    const st = item.status;
+    const tone = st && st.unhealthy ? "bad" : (st && st.running ? "ok" : "");
+    return `<button type="button" class="project" data-name="${esc(item.name)}">
+      <strong><i class="bi bi-filetype-yml"></i> ${esc(item.name)}</strong>
+      <div class="sub compose-status ${tone}">${esc(composeStatusLine(st))}</div>
+      <div class="sub">${esc(fmtTime(item.updatedAt))}</div>
+    </button>`;
+  }).join("") || `<p class="hint">还没有项目</p>`;
+}
+
+function showComposeEditor(name, content, fresh, services) {
   if (state.composeCm && state.composeDirty) {
     if (!window.confirm("有未保存的修改，确定切换？")) return;
   }
   disposeComposeEditor();
+  state.composeServices = services || [];
   document.querySelectorAll(".project").forEach((el) => el.classList.toggle("active", el.dataset.name === name));
   $("#compose-editor").innerHTML = `<div class="editor compose-ed">
-    <label><span class="label-text">项目名称${pageHelp("Ctrl/Cmd+S 保存 · YAML 高亮")}</span><input id="f-name" value="${esc(name)}" ${fresh ? "" : "readonly"}></label>
+    <label><span class="label-text">项目名称${pageHelp(composeProjectNameHint() + " · Ctrl/Cmd+S 保存")}</span><input id="f-name" value="${esc(name)}" ${fresh ? "" : "readonly"} maxlength="63" spellcheck="false" placeholder="my-app"></label>
     <div id="compose-cm-host" class="cm-host compose-cm-host"></div>
     <div class="ops">
-      <button type="button" class="btn btn-sm btn-success btn-icon" id="c-save" title="保存" aria-label="保存"><i class="bi bi-check-lg"></i></button>
+      <button type="button" class="btn btn-sm btn-success btn-icon" id="c-save" title="保存并校验" aria-label="保存并校验"><i class="bi bi-check-lg"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="c-check" title="校验配置" aria-label="校验配置"><i class="bi bi-shield-check"></i></button>
       <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="c-down" title="下载" aria-label="下载"><i class="bi bi-download"></i></button>
-      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="up" title="启动" aria-label="启动"><i class="bi bi-play"></i></button>
-      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="restart" title="重启" aria-label="重启"><i class="bi bi-arrow-repeat"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="up" title="启动全部" aria-label="启动全部"><i class="bi bi-play"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="restart" title="重启全部" aria-label="重启全部"><i class="bi bi-arrow-repeat"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="pull" title="拉取镜像" aria-label="拉取镜像"><i class="bi bi-cloud-download"></i></button>
       <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="down" title="停止并删除容器" aria-label="停止并删除容器"><i class="bi bi-stop"></i></button>
       <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="logs" title="日志" aria-label="日志"><i class="bi bi-terminal"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="c-refresh-svc" title="刷新服务" aria-label="刷新服务"><i class="bi bi-arrow-clockwise"></i></button>
       <button type="button" class="btn btn-sm btn-outline-danger btn-icon" id="c-del" title="删除项目" aria-label="删除项目"><i class="bi bi-trash"></i></button>
     </div>
+    <div id="compose-services" class="compose-services"></div>
   </div>`;
   state.composeCm = createPanelCM($("#compose-cm-host"), {
     doc: content || "",
@@ -3718,14 +3810,68 @@ function showComposeEditor(name, content, fresh) {
   });
   state.composeDirty = false;
   setTimeout(() => state.composeCm && state.composeCm.focus(), 0);
+  const nameInput = $("#f-name");
+  if (fresh && nameInput) {
+    nameInput.oninput = () => {
+      const v = nameInput.value.trim();
+      nameInput.classList.toggle("is-invalid", v.length > 0 && !composeProjectNameOK(v));
+      nameInput.title = v && !composeProjectNameOK(v) ? composeProjectNameHint() : "";
+    };
+    nameInput.oninput();
+  }
   bindBusy($("#c-save"), () => saveCompose());
+  bindBusy($("#c-check"), () => checkCompose());
   $("#c-down").onclick = () => downloadText(composeFileName($("#f-name").value), composeYaml());
   bindBusy($("#c-del"), () => deleteCompose());
+  bindBusy($("#c-refresh-svc"), () => refreshComposeServices());
   $("#compose-editor").onclick = async (event) => {
     const btn = event.target.closest("[data-run]");
     if (!btn) return;
-    await runBusy(btn, () => runCompose(btn.dataset.run, btn));
+    await runBusy(btn, () => runCompose(btn.dataset.run, btn, btn.dataset.service || ""));
   };
+  paintComposeServices(state.composeServices);
+}
+
+function paintComposeServices(services) {
+  const box = $("#compose-services");
+  if (!box) return;
+  const name = ($("#f-name") && $("#f-name").value.trim()) || "";
+  if (!name || ($("#f-name") && !$("#f-name").readOnly && !services.length)) {
+    box.innerHTML = `<p class="hint compose-ed-hint">保存并启动后，这里会列出各服务状态，可单独操作。</p>`;
+    return;
+  }
+  const rows = services || [];
+  if (!rows.length) {
+    box.innerHTML = `<p class="hint compose-ed-hint">还没有服务实例。点启动后可在此按服务操作。</p>`;
+    return;
+  }
+  box.innerHTML = `<div class="table-wrap compose-svc-table"><table class="table table-hover table-sm mb-0"><thead><tr>
+    <th>服务</th><th>状态</th><th>健康</th><th></th>
+  </tr></thead><tbody>${rows.map((row) => `<tr>
+    <td><strong>${esc(row.service)}</strong><div class="sub">${esc(row.name || "")}</div></td>
+    <td>${esc(composeStateText(row.state))}<div class="sub">${esc(row.status || "")}</div></td>
+    <td>${esc(composeHealthText(row.health))}</td>
+    <td class="ops">
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="up" data-service="${esc(row.service)}" title="启动" aria-label="启动"><i class="bi bi-play"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="stop" data-service="${esc(row.service)}" title="停止" aria-label="停止"><i class="bi bi-pause"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="restart" data-service="${esc(row.service)}" title="重启" aria-label="重启"><i class="bi bi-arrow-repeat"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="pull" data-service="${esc(row.service)}" title="拉取镜像" aria-label="拉取镜像"><i class="bi bi-cloud-download"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="logs" data-service="${esc(row.service)}" title="日志" aria-label="日志"><i class="bi bi-terminal"></i></button>
+    </td>
+  </tr>`).join("")}</tbody></table></div>`;
+}
+
+async function refreshComposeServices() {
+  const name = guardComposeProjectName($("#f-name").value);
+  if (!name) return;
+  try {
+    const data = await api("/api/compose/" + encodeURIComponent(name) + "/status");
+    state.composeServices = data.services || [];
+    paintComposeServices(state.composeServices);
+    toast(composeStatusLine(data.status), "ok");
+  } catch (err) {
+    toast(err.message, "err");
+  }
 }
 
 function openComposeUploadModal() {
@@ -3759,46 +3905,73 @@ function openComposeUploadModal() {
       const item = items[0];
       if (!item) return;
       const stem = item.file.name.replace(/\.ya?ml$/i, "");
-      const name = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(stem) ? stem : "";
+      const name = composeProjectNameOK(stem) ? stem : "";
       closeModal();
-      showComposeEditor(name, item._composeText || "", true);
-      toast(name ? "已读入文件，确认后保存" : "已读入文件，请填写项目名称后保存", "ok");
+      showComposeEditor(name, item._composeText || "", true, []);
+      toast(name ? "已读入文件，确认后保存" : "已读入文件，请填写符合规则的项目名称后保存", "ok");
     },
+  });
+}
+
+async function checkCompose() {
+  return withBusyKey("compose:check", async () => {
+    const name = guardComposeProjectName($("#f-name").value);
+    if (!name) return;
+    try {
+      await api("/api/compose/" + encodeURIComponent(name) + "/config", {
+        method: "POST",
+        body: { content: composeYaml() },
+      });
+      toast("配置校验通过", "ok");
+    } catch (err) {
+      openOutput("config", (err.output ? err.output + "\n" : "") + (err.message || ""));
+    }
   });
 }
 
 async function saveCompose() {
   return withBusyKey("compose:save", async () => {
+    const name = guardComposeProjectName($("#f-name").value);
+    if (!name) return;
     try {
-      const data = await api("/api/compose", { method: "POST", body: { name: $("#f-name").value.trim(), content: composeYaml() } });
+      const data = await api("/api/compose", { method: "POST", body: { name, content: composeYaml() } });
       state.composeDirty = false;
-      toast(data.networkFixed ? "已保存，并改用项目网络 panel" : "已保存", "ok");
-      const name = $("#f-name").value.trim();
+      toast(data.networkFixed ? "已保存并校验，并改用项目网络 panel" : "已保存并校验", "ok");
+      const keep = composeYaml();
       await pageCompose();
       const item = await api("/api/compose/" + encodeURIComponent(name));
-      showComposeEditor(item.name, item.content, false);
-    } catch (err) { toast(err.message, "err"); }
+      showComposeEditor(item.name, item.content || keep, false, item.services || []);
+    } catch (err) {
+      if (err.output || String(err.message || "").includes("校验")) {
+        openOutput("config", (err.output ? err.output + "\n" : "") + (err.message || ""));
+      } else {
+        toast(err.message, "err");
+      }
+    }
   });
 }
 
-async function runCompose(action, btn) {
-  const name = $("#f-name").value.trim();
-  return withBusyKey(`compose:${name}:${action}`, async () => {
+async function runCompose(action, btn, service) {
+  const name = guardComposeProjectName($("#f-name").value);
+  if (!name) return;
+  const svc = String(service || "").trim();
+  return withBusyKey(`compose:${name}:${action}:${svc}`, async () => {
     if (action === "logs") {
-      const old = btn.textContent;
-      btn.textContent = "执行中…";
-      try {
-        const data = await api(`/api/compose/${encodeURIComponent(name)}/${action}`, { method: "POST" });
-        openOutput(action, data.output || "完成");
-      } catch (err) {
-        openOutput(action, (err.output ? err.output + "\n" : "") + err.message);
-      } finally {
-        if (btn.isConnected) btn.textContent = old;
-      }
+      openComposeLogs(name, svc);
       return;
     }
     try {
-      const data = await api(`/api/compose/${encodeURIComponent(name)}/${action}`, { method: "POST" });
+      if (action === "up" || action === "restart" || action === "pull") {
+        try {
+          await api("/api/compose/" + encodeURIComponent(name) + "/config", { method: "POST", body: {} });
+        } catch (err) {
+          openOutput("config", (err.output ? err.output + "\n" : "") + (err.message || ""));
+          return;
+        }
+      }
+      const body = {};
+      if (svc) body.service = svc;
+      const data = await api(`/api/compose/${encodeURIComponent(name)}/${action}`, { method: "POST", body });
       noteTask(data.task);
       openTaskPanel();
       toast("任务已开始", "ok");
@@ -3808,8 +3981,47 @@ async function runCompose(action, btn) {
   });
 }
 
+function openComposeLogs(project, service) {
+  const services = (state.composeServices || []).map((row) => row.service).filter(Boolean);
+  const uniq = [...new Set(services)];
+  let current = String(service || "").trim();
+  const serviceSelect = `<label class="log-svc">服务
+    <select id="log-service">
+      <option value="">全部</option>
+      ${uniq.map((name) => `<option value="${esc(name)}"${name === current ? " selected" : ""}>${esc(name)}</option>`).join("")}
+    </select>
+  </label>`;
+  openLogViewer({
+    title: current ? `Compose · ${project} · ${current}` : `Compose · ${project}`,
+    tailChoices: [200, 400, 800, 1500, 2000],
+    defaultTail: 800,
+    extraOptions: uniq.length ? serviceSelect : "",
+    fetchLogs: async (tail) => {
+      const q = new URLSearchParams({ tail: String(tail || 800) });
+      if (current) q.set("service", current);
+      const data = await api("/api/compose/" + encodeURIComponent(project) + "/logs?" + q.toString());
+      return data.output || "";
+    },
+    onDownload: async () => {
+      const q = new URLSearchParams({ tail: "2000" });
+      if (current) q.set("service", current);
+      const data = await api("/api/compose/" + encodeURIComponent(project) + "/logs?" + q.toString());
+      const base = project + (current ? "-" + current : "") + "-logs.txt";
+      downloadText(base, data.output || "");
+    },
+  });
+  const sel = $("#log-service");
+  if (sel) {
+    sel.onchange = () => {
+      current = sel.value.trim();
+      const refresh = $("#log-refresh");
+      if (refresh) refresh.click();
+    };
+  }
+}
+
 function openOutput(action, text) {
-  openModal("Compose · " + action, `<pre class="log"></pre>`, `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>`, true);
+  openModal(modalTitle("bi-terminal", "Compose · " + action), `<pre class="log"></pre>`, `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>`, true);
   $("#modal-body pre").textContent = text || "（无输出）";
   $("#m-cancel").onclick = closeModal;
 }
@@ -4668,8 +4880,9 @@ async function pageGateway() {
     ? `<button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="or-settings" title="OpenResty 设置" aria-label="OpenResty 设置"><i class="bi bi-gear"></i></button>`
     : `<button type="button" class="btn btn-sm btn-success btn-icon" id="or-install" title="安装 OpenResty" aria-label="安装 OpenResty"><i class="bi bi-download"></i></button>`;
   const gwHelp = status.installed
-    ? "静态网站、反向代理和 TCP/UDP 转发都会先检查 OpenResty 配置，通过后才重载。免费证书要求域名已解析到本机且公网可访问 80 端口。非本面板管理的站点配置，只有在你主动操作时才会改动。"
+    ? "静态网站、反向代理和 TCP/UDP 转发都会先检查 OpenResty 配置，通过后才重载。右键或「更多」可编辑、启停、证书与删除。免费证书要求域名已解析到本机且公网可访问 80 端口。"
     : "尚未安装 OpenResty。安装会拉取官方镜像，按当前默认配置创建目录并启动容器。免费证书要求域名已解析到本机且公网可访问 80 端口。";
+  state.gatewaySites = sites;
   $("#content").innerHTML = `
     <div class="toolbar filebar gw-bar">
       ${pill}
@@ -4686,7 +4899,7 @@ async function pageGateway() {
     ${warn}
     <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="gw-table"><thead><tr>
       <th>类型</th><th>名称</th><th>状态</th><th>监听</th><th>证书到期</th><th>目标</th><th>访问</th><th></th>
-    </tr></thead><tbody>${sites.map((site) => `<tr>
+    </tr></thead><tbody>${sites.map((site) => `<tr class="ctx-row" data-gw="${esc(site.name)}">
       <td>${gatewayKindCell(site.kind)}</td>
       <td>${gatewayNameCell(site)}</td>
       <td>${site.enabled ? `<span class="pill run">启用</span>` : `<span class="pill pause">停用</span>`}</td>
@@ -4697,12 +4910,7 @@ async function pageGateway() {
       <td class="ops">
         <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-edit="${esc(site.name)}" title="编辑" aria-label="编辑"><i class="bi bi-pencil"></i></button>
         <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-toggle="${esc(site.name)}" data-on="${site.enabled ? "1" : "0"}" title="${site.enabled ? "停用" : "启用"}" aria-label="${site.enabled ? "停用" : "启用"}"><i class="bi ${site.enabled ? "bi-pause-circle" : "bi-play-circle"}"></i></button>
-        ${moreMenu(`
-          ${site.kind === "static" && site.rootHost ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-files="${esc(site.rootHost)}"><i class="bi bi-folder2-open"></i> 文件</button>` : ""}
-          ${(site.managed && (site.kind === "static" || site.kind === "proxy")) ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-cert="${esc(site.name)}"><i class="bi bi-shield-lock"></i> 证书</button>` : ""}
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-view="${esc(site.name)}"><i class="bi bi-file-earmark-code"></i> 查看</button>
-          <button type="button" class="btn btn-sm btn-outline-danger" data-del="${esc(site.name)}" data-managed="${site.managed ? "1" : "0"}" data-kind="${esc(site.kind || "")}"><i class="bi bi-trash"></i> 删除</button>
-        `)}
+        ${moreMenu(gatewayMoreHTML(site))}
       </td>
     </tr>`).join("") || emptyCell(8, "还没有站点或转发", "bi-signpost-split")}</tbody></table></div>`;
   if ($("#or-install")) bindBusy($("#or-install"), () => installOpenResty());
@@ -4718,6 +4926,34 @@ async function pageGateway() {
   bindBusy($("#create-proxy"), () => openGatewayCreate("proxy"));
   bindBusy($("#create-stream"), () => openGatewayCreate("stream"));
   $("#gw-table").onclick = onGatewayClick;
+  $("#gw-table").oncontextmenu = onGatewayContextMenu;
+  hideCtxMenu();
+}
+
+function gatewayMoreHTML(site) {
+  const name = esc(site.name);
+  return `
+    ${site.kind === "static" && site.rootHost ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-files="${esc(site.rootHost)}"><i class="bi bi-folder2-open"></i> 文件</button>` : ""}
+    ${(site.managed && (site.kind === "static" || site.kind === "proxy")) ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-cert="${name}"><i class="bi bi-shield-lock"></i> 证书</button>` : ""}
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-view="${name}"><i class="bi bi-file-earmark-code"></i> 查看</button>
+    <button type="button" class="btn btn-sm btn-outline-danger" data-del="${name}" data-managed="${site.managed ? "1" : "0"}" data-kind="${esc(site.kind || "")}"><i class="bi bi-trash"></i> 删除</button>`;
+}
+
+function gatewayMenuHTML(site) {
+  const name = esc(site.name);
+  const enabled = !!site.enabled;
+  return `
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-edit="${name}"><i class="bi bi-pencil"></i> 编辑</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-toggle="${name}" data-on="${enabled ? "1" : "0"}"><i class="bi ${enabled ? "bi-pause-circle" : "bi-play-circle"}"></i> ${enabled ? "停用" : "启用"}</button>
+    ${gatewayMoreHTML(site)}`;
+}
+
+function onGatewayContextMenu(event) {
+  const rowEl = event.target.closest("tr.ctx-row");
+  if (!rowEl || !rowEl.dataset.gw) return;
+  const site = (state.gatewaySites || []).find((item) => item.name === rowEl.dataset.gw);
+  if (!site) return;
+  openCtxMenu(event, rowEl, gatewayMenuHTML(site), (btn) => onGatewayClick({ target: btn }));
 }
 
 async function installOpenResty() {
@@ -5882,7 +6118,7 @@ async function pageDatabases() {
   state.db = data;
   const rows = data.items || [];
   const pending = rows.some((row) => !row.joined);
-  $("#content").innerHTML = toolbar("搜索数据库", "创建数据库", `MySQL、MariaDB、PostgreSQL 和 Redis 使用统一网络 ${data.network || "litepanel"}，数据目录默认挂在宿主机。同一网络里的容器可以用名称访问，例如 shop:3306、redis:6379。`) + `
+  $("#content").innerHTML = toolbar("搜索数据库", "创建数据库", `MySQL、MariaDB、PostgreSQL 和 Redis 使用统一网络 ${data.network || "litepanel"}。右键或「更多」可编辑、启停、接入与删除。同一网络里可用名称访问，例如 shop:3306。`) + `
     <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
       <th>名称</th><th>类型</th><th>状态</th><th>本机端口</th><th>统一网络</th><th>内网地址</th><th></th>
     </tr></thead><tbody id="c-body"></tbody></table></div>`;
@@ -5892,15 +6128,27 @@ async function pageDatabases() {
   bindBusy($("#db-join"), () => joinDatabases());
   $("#q").oninput = paintDatabases;
   $("#c-table").onclick = onDatabaseClick;
+  $("#c-table").oncontextmenu = onDatabaseContextMenu;
+  hideCtxMenu();
   if (!pending) $("#db-join").disabled = rows.length === 0;
   paintDatabases();
+}
+
+function databaseMenuHTML(row) {
+  const name = esc(row.name);
+  const run = row.state === "running";
+  return `
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-db="${name}" data-act="edit"><i class="bi bi-pencil"></i> 编辑</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-db="${name}" data-act="info"><i class="bi bi-info-circle"></i> 连接信息</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-db="${name}" data-act="${run ? "stop" : "start"}"><i class="bi ${run ? "bi-stop" : "bi-play"}"></i> ${run ? "停止" : "启动"}</button>
+    ${databaseMoreHTML(row)}`;
 }
 
 function paintDatabases() {
   const rows = (state.db && state.db.items) || [];
   paintSimple(rows, 7, (row) => {
     const run = row.state === "running";
-    return `<tr>
+    return `<tr class="ctx-row" data-db="${esc(row.name)}">
       <td class="name">${esc(row.name)}</td>
       <td>${esc(row.title)}<div class="sub">${esc(row.image)}</div></td>
       <td><span class="pill ${run ? "run" : "bad"}">${esc(row.status || row.state || "未知")}</span></td>
@@ -5911,14 +6159,26 @@ function paintDatabases() {
         <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-db="${esc(row.name)}" data-act="edit" title="编辑" aria-label="编辑"><i class="bi bi-pencil"></i></button>
         <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-db="${esc(row.name)}" data-act="info" title="连接信息" aria-label="连接信息"><i class="bi bi-info-circle"></i></button>
         <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-db="${esc(row.name)}" data-act="${run ? "stop" : "start"}" title="${run ? "停止" : "启动"}" aria-label="${run ? "停止" : "启动"}"><i class="bi ${run ? "bi-stop" : "bi-play"}"></i></button>
-        ${moreMenu(`
-          ${row.joined ? "" : `<button type="button" class="btn btn-sm btn-outline-secondary" data-db="${esc(row.name)}" data-act="join"><i class="bi bi-plugin"></i> 接入</button>`}
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-db="${esc(row.name)}" data-act="restart"><i class="bi bi-arrow-repeat"></i> 重启</button>
-          ${row.managed ? `<button type="button" class="btn btn-sm btn-outline-danger" data-db="${esc(row.name)}" data-act="delete"><i class="bi bi-trash"></i> 删除</button>` : ""}
-        `)}
+        ${moreMenu(databaseMoreHTML(row))}
       </td>
     </tr>`;
   }, "还没有数据库", true);
+}
+
+function databaseMoreHTML(row) {
+  const name = esc(row.name);
+  return `
+    ${row.joined ? "" : `<button type="button" class="btn btn-sm btn-outline-secondary" data-db="${name}" data-act="join"><i class="bi bi-plugin"></i> 接入</button>`}
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-db="${name}" data-act="restart"><i class="bi bi-arrow-repeat"></i> 重启</button>
+    ${row.managed ? `<button type="button" class="btn btn-sm btn-outline-danger" data-db="${name}" data-act="delete"><i class="bi bi-trash"></i> 删除</button>` : ""}`;
+}
+
+function onDatabaseContextMenu(event) {
+  const rowEl = event.target.closest("tr.ctx-row");
+  if (!rowEl || !rowEl.dataset.db) return;
+  const row = ((state.db && state.db.items) || []).find((item) => item.name === rowEl.dataset.db);
+  if (!row) return;
+  openCtxMenu(event, rowEl, databaseMenuHTML(row), (btn) => onDatabaseClick({ target: btn }));
 }
 
 async function joinDatabases() {
@@ -6206,41 +6466,55 @@ async function pageBackup() {
   const items = data.items || [];
   state.rows = items;
   $("#content").innerHTML = `<div class="toolbar">
-    ${pageHelp(`备份可包含网关、数据库（Redis 仅配置）、独立容器与 bind、网络、Compose，以及勾选的命名卷数据。不包含面板账号与 JWT、镜像层。目录：${data.dir || ""}`)}
+    ${pageHelp(`备份可包含网关、数据库（Redis 仅配置）、独立容器与 bind、网络、Compose，以及勾选的命名卷数据。右键可下载、恢复或删除。不包含面板账号与 JWT、镜像层。目录：${data.dir || ""}`)}
     <span class="spacer"></span>
     <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="reload" title="刷新" aria-label="刷新"><i class="bi bi-arrow-clockwise"></i></button>
     <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="upload-backup" title="上传备份" aria-label="上传备份"><i class="bi bi-upload"></i></button>
     <button type="button" class="btn btn-sm btn-success btn-icon" id="create-backup" title="创建备份" aria-label="创建备份"><i class="bi bi-plus-lg"></i></button>
   </div>
-  <div class="table-wrap"><table class="table table-hover table-sm mb-0"><thead><tr>
+  <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="backup-table"><thead><tr>
     <th>备份</th><th>时间</th><th>大小</th><th>内容</th><th></th>
   </tr></thead><tbody id="backup-body">${
-    items.length ? items.map((row) => `<tr>
+    items.length ? items.map((row) => `<tr class="ctx-row" data-id="${esc(row.id)}">
       <td><strong>${esc(row.id)}</strong><div class="sub">v${esc((row.manifest && row.manifest.panelVersion) || "—")}</div></td>
       <td>${esc(fmtTime(row.createdAt))}</td>
       <td>${esc(fmtBytes(row.sizeBytes))}</td>
       <td class="sub">${esc(backupIncludes(row.manifest))}</td>
-      <td class="ops">
-        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-act="down" data-id="${esc(row.id)}" title="下载" aria-label="下载"><i class="bi bi-download"></i></button>
-        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-act="restore" data-id="${esc(row.id)}" title="恢复" aria-label="恢复"><i class="bi bi-arrow-counterclockwise"></i></button>
-        <button type="button" class="btn btn-sm btn-outline-danger btn-icon" data-act="del" data-id="${esc(row.id)}" title="删除" aria-label="删除"><i class="bi bi-trash"></i></button>
-      </td>
+      <td class="ops">${moreMenu(backupMenuHTML(row.id))}</td>
     </tr>`).join("") : emptyCell(5, "还没有备份", "bi-archive")
   }</tbody></table></div>`;
   $("#reload").onclick = pageBackup;
   bindBusy($("#create-backup"), () => openCreateBackup());
   bindBusy($("#upload-backup"), () => openBackupUploadModal());
-  $("#backup-body").onclick = async (event) => {
-    const btn = event.target.closest("button[data-act]");
-    if (!btn) return;
-    const id = btn.dataset.id;
-    const act = btn.dataset.act;
-    return runBusy(btn, () => {
-      if (act === "down") return downloadBackup(id);
-      if (act === "del") return deleteBackup(id);
-      if (act === "restore") return restoreBackup(id);
-    });
-  };
+  $("#backup-body").onclick = onBackupClick;
+  $("#backup-table").oncontextmenu = onBackupContextMenu;
+  hideCtxMenu();
+}
+
+function backupMenuHTML(id) {
+  const eid = esc(id);
+  return `
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="down" data-id="${eid}"><i class="bi bi-download"></i> 下载</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-act="restore" data-id="${eid}"><i class="bi bi-arrow-counterclockwise"></i> 恢复</button>
+    <button type="button" class="btn btn-sm btn-outline-danger" data-act="del" data-id="${eid}"><i class="bi bi-trash"></i> 删除</button>`;
+}
+
+function onBackupContextMenu(event) {
+  const rowEl = event.target.closest("tr.ctx-row");
+  if (!rowEl || !rowEl.dataset.id) return;
+  openCtxMenu(event, rowEl, backupMenuHTML(rowEl.dataset.id), (btn) => onBackupClick({ target: btn }));
+}
+
+async function onBackupClick(event) {
+  const btn = event.target.closest("button[data-act]");
+  if (!btn) return;
+  const id = btn.dataset.id;
+  const act = btn.dataset.act;
+  return runBusy(btn, () => {
+    if (act === "down") return downloadBackup(id);
+    if (act === "del") return deleteBackup(id);
+    if (act === "restore") return restoreBackup(id);
+  });
 }
 
 function openCreateBackup() {

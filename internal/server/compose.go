@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +16,7 @@ func (a *API) listCompose(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	items = a.compose.StatusForList(c.Request.Context(), items)
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
@@ -28,7 +30,85 @@ func (a *API) getCompose(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	services, sum, err := a.compose.Ps(c.Request.Context(), item.Name)
+	if err == nil {
+		item.Status = &sum
+		c.JSON(http.StatusOK, gin.H{
+			"name": item.Name, "content": item.Content, "updatedAt": item.UpdatedAt,
+			"status": sum, "services": services,
+		})
+		return
+	}
 	c.JSON(http.StatusOK, item)
+}
+
+func (a *API) composeStatus(c *gin.Context) {
+	name := c.Param("name")
+	if _, err := a.compose.Get(name); err != nil {
+		if isInputErr(err.Error()) {
+			bad(c, err.Error())
+			return
+		}
+		fail(c, err)
+		return
+	}
+	services, sum, err := a.compose.Ps(c.Request.Context(), name)
+	if err != nil {
+		if isInputErr(err.Error()) {
+			bad(c, err.Error())
+			return
+		}
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"name": name, "status": sum, "services": services})
+}
+
+func (a *API) composeConfig(c *gin.Context) {
+	name := c.Param("name")
+	var req struct {
+		Content string `json:"content"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	if strings.TrimSpace(req.Content) == "" {
+		if _, err := a.compose.Get(name); err != nil {
+			if isInputErr(err.Error()) {
+				bad(c, err.Error())
+				return
+			}
+			fail(c, err)
+			return
+		}
+	} else if !composeNameOK(name) {
+		bad(c, "项目名称须为小写字母、数字、下划线或中横线，并以字母或数字开头")
+		return
+	}
+	output, err := a.compose.Config(c.Request.Context(), name, req.Content)
+	if err != nil {
+		code := http.StatusBadRequest
+		c.JSON(code, gin.H{"error": err.Error(), "output": output})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "output": output})
+}
+
+func composeNameOK(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 63 {
+		return false
+	}
+	for i, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+		case r == '_' || r == '-':
+			if i == 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (a *API) exportCompose(c *gin.Context) {
@@ -140,11 +220,54 @@ func (a *API) deleteCompose(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{"task": view})
 }
 
+func (a *API) composeLogs(c *gin.Context) {
+	name := c.Param("name")
+	if _, err := a.compose.Get(name); err != nil {
+		if isInputErr(err.Error()) {
+			bad(c, err.Error())
+			return
+		}
+		fail(c, err)
+		return
+	}
+	tail := 400
+	if n, err := strconv.Atoi(c.DefaultQuery("tail", "400")); err == nil {
+		tail = n
+	}
+	var services []string
+	if svc := strings.TrimSpace(c.Query("service")); svc != "" {
+		services = []string{svc}
+	}
+	output, err := a.compose.RunOpts(c.Request.Context(), name, compose.RunOptions{
+		Action: "logs", Services: services, Tail: tail,
+	})
+	if err != nil {
+		code := http.StatusBadGateway
+		if isInputErr(err.Error()) {
+			code = http.StatusBadRequest
+		}
+		c.JSON(code, gin.H{"error": err.Error(), "output": output})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"output": output})
+}
+
 func (a *API) runCompose(c *gin.Context) {
 	action := c.Param("action")
 	name := c.Param("name")
+	var req struct {
+		Services []string `json:"services"`
+		Service  string   `json:"service"`
+		Tail     int      `json:"tail"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	services := append([]string{}, req.Services...)
+	if svc := strings.TrimSpace(req.Service); svc != "" {
+		services = append(services, svc)
+	}
+
 	switch action {
-	case "up", "down", "restart":
+	case "up", "down", "restart", "stop", "pull":
 		if _, err := a.compose.Get(name); err != nil {
 			if isInputErr(err.Error()) {
 				bad(c, err.Error())
@@ -153,10 +276,24 @@ func (a *API) runCompose(c *gin.Context) {
 			fail(c, err)
 			return
 		}
-		title := map[string]string{"up": "启动项目 ", "down": "停止项目 ", "restart": "重启项目 "}[action] + name
-		view, err := a.tasks.Start("compose:"+name, title, "", func(report func(string)) error {
+		titles := map[string]string{
+			"up": "启动", "down": "停止项目", "restart": "重启", "stop": "停止", "pull": "拉取镜像",
+		}
+		label := titles[action] + " " + name
+		if len(services) == 1 {
+			label = titles[action] + " " + name + "/" + services[0]
+		} else if len(services) > 1 {
+			label = titles[action] + " " + name + "（" + strconv.Itoa(len(services)) + " 个服务）"
+		}
+		taskKey := "compose:" + name + ":" + action
+		if len(services) > 0 {
+			taskKey += ":" + strings.Join(services, ",")
+		}
+		view, err := a.tasks.Start(taskKey, label, "compose", func(report func(string)) error {
 			report("正在执行")
-			return a.compose.RunStream(context.Background(), name, action, report)
+			return a.compose.RunStreamOpts(context.Background(), name, compose.RunOptions{
+				Action: action, Services: services,
+			}, report)
 		})
 		if err != nil {
 			if strings.Contains(err.Error(), "已存在") {
@@ -168,7 +305,9 @@ func (a *API) runCompose(c *gin.Context) {
 		}
 		c.JSON(http.StatusAccepted, gin.H{"task": view})
 	case "logs":
-		output, err := a.compose.Run(c.Request.Context(), name, action)
+		output, err := a.compose.RunOpts(c.Request.Context(), name, compose.RunOptions{
+			Action: "logs", Services: services, Tail: req.Tail,
+		})
 		if err != nil {
 			code := http.StatusBadGateway
 			if isInputErr(err.Error()) {
@@ -178,6 +317,13 @@ func (a *API) runCompose(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"output": output})
+	case "config":
+		output, err := a.compose.Config(c.Request.Context(), name, "")
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "output": output})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true, "output": output})
 	default:
 		bad(c, "不支持的操作")
 	}

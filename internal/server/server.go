@@ -144,6 +144,9 @@ func New(st *store.Store, au *auth.Manager, dk *dockerx.Service, cp *compose.Man
 	authed.POST("/compose", api.saveCompose)
 	authed.POST("/compose/export", api.exportCompose)
 	authed.GET("/compose/:name", api.getCompose)
+	authed.GET("/compose/:name/status", api.composeStatus)
+	authed.GET("/compose/:name/logs", api.composeLogs)
+	authed.POST("/compose/:name/config", api.composeConfig)
 	authed.DELETE("/compose/:name", api.deleteCompose)
 	authed.POST("/compose/:name/:action", api.runCompose)
 
