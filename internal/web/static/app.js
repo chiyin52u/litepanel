@@ -25,6 +25,7 @@ const state = {
   panelName: "LitePanel",
   rowFold: {},
   statHistory: {},
+  helpTipBtn: null,
 };
 
 const pageMeta = {
@@ -46,8 +47,8 @@ function pageTitle(page) {
   return `<i class="bi ${meta.icon}" aria-hidden="true"></i><span>${esc(meta.title)}</span>`;
 }
 
-function modalTitle(icon, text) {
-  return `<i class="bi ${icon}" aria-hidden="true"></i><span>${esc(text)}</span>`;
+function modalTitle(icon, text, helpText) {
+  return `<i class="bi ${icon}" aria-hidden="true"></i><span>${esc(text)}</span>${pageHelp(helpText)}`;
 }
 
 function emptyCell(cols, text, icon = "bi-inbox") {
@@ -256,9 +257,9 @@ function showApp() {
 }
 
 function taskStatus(status) {
-  if (status === "ok") return ["完成", "run"];
-  if (status === "error") return ["失败", "bad"];
-  return ["进行中", "pause"];
+  if (status === "ok") return ["完成", "run", "bi-check-circle-fill"];
+  if (status === "error") return ["失败", "bad", "bi-x-circle-fill"];
+  return ["进行中", "pause", "bi-arrow-repeat"];
 }
 
 function renderTasks() {
@@ -272,16 +273,22 @@ function renderTasks() {
   if (!panel) return;
   const items = state.tasks.length
     ? state.tasks.map((task) => {
-      const [label, kind] = taskStatus(task.status);
+      const [label, kind, icon] = taskStatus(task.status);
       const lines = (task.lines || []).join("\n");
+      const detail = [task.detail, fmtTime(task.updatedAt)].filter(Boolean).join(" · ");
       return `<article class="task-item">
-        <div class="task-row"><span class="task-title">${esc(task.title)}</span><span class="pill ${kind}">${label}</span></div>
-        <p class="task-detail">${esc(task.detail || "")} · ${esc(fmtTime(task.updatedAt))}</p>
+        <div class="task-row">
+          <div class="task-main">
+            <div class="task-title" title="${esc(task.title)}">${esc(task.title)}</div>
+            ${detail ? `<p class="task-detail">${esc(detail)}</p>` : ""}
+          </div>
+          <span class="pill task-status ${kind}" title="${esc(label)}" aria-label="${esc(label)}"><i class="bi ${icon}" aria-hidden="true"></i><span>${esc(label)}</span></span>
+        </div>
         ${lines ? `<pre class="task-lines">${esc(lines)}</pre>` : ""}
       </article>`;
     }).join("")
     : `<p class="task-empty">还没有任务</p>`;
-  panel.innerHTML = `<div class="task-head">任务中心</div>${items}`;
+  panel.innerHTML = `<div class="task-head"><i class="bi bi-list-task"></i> 任务中心</div><div class="task-list">${items}</div>`;
 }
 
 function noteTask(task, announce) {
@@ -390,6 +397,7 @@ function closeModal(force) {
   stopLogLive();
   disposeTerminal();
   disposeCodeMirror();
+  hideHelpFloat();
   $("#modal").classList.add("hidden");
   $("#modal .dialog").classList.remove("wide", "xwide", "tall");
 }
@@ -511,7 +519,7 @@ function openLogViewer(opts) {
   const useXterm = typeof Terminal === "function";
   stopLogLive();
   disposeTerminal();
-  openModal(modalTitle("bi-terminal", title), `
+  openModal(modalTitle("bi-terminal", title, "靠近底部时自动跟随新日志。清空显示只隐藏此前内容，不删除磁盘日志。"), `
     <div class="log-viewer">
       <div class="log-controls">
         <div class="log-search-wrap">
@@ -530,8 +538,8 @@ function openLogViewer(opts) {
           <label class="check log-live"><input type="checkbox" id="log-live" checked> 自动刷新</label>
         </div>
         ${useXterm ? `<div class="term-tools log-term-tools">
-          <button type="button" class="btn btn-sm btn-outline-secondary" id="log-font-down" title="缩小字体">A-</button>
-          <button type="button" class="btn btn-sm btn-outline-secondary" id="log-font-up" title="放大字体">A+</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="log-font-down" title="缩小字体" aria-label="缩小字体">A-</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="log-font-up" title="放大字体" aria-label="放大字体">A+</button>
         </div>` : ""}
       </div>
       <div class="log-status" id="log-meta"></div>
@@ -540,14 +548,13 @@ function openLogViewer(opts) {
     : `<div class="log-frame">
         <div class="log-frame-head">
           <span class="log-frame-title"><i class="bi bi-terminal" aria-hidden="true"></i> 输出</span>
-          <span class="log-frame-hint">靠近底部时自动跟随新日志</span>
         </div>
         <pre class="log log-pane" id="logbox">加载中…</pre>
       </div>`}
     </div>`,
-    `${opts.onClear ? `<button type="button" class="btn btn-outline-danger" id="log-clear"><i class="bi bi-eraser"></i> 清空显示</button>` : ""}
-     ${opts.onDownload ? `<button type="button" class="btn btn-outline-secondary" id="log-download"><i class="bi bi-download"></i> 下载</button>` : ""}
-     <button type="button" class="btn btn-outline-secondary" id="log-refresh"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+    `${opts.onClear ? `<button type="button" class="btn btn-outline-danger btn-icon" id="log-clear" title="清空显示" aria-label="清空显示"><i class="bi bi-eraser"></i></button>` : ""}
+     ${opts.onDownload ? `<button type="button" class="btn btn-outline-secondary btn-icon" id="log-download" title="下载" aria-label="下载"><i class="bi bi-download"></i></button>` : ""}
+     <button type="button" class="btn btn-outline-secondary btn-icon" id="log-refresh" title="刷新" aria-label="刷新"><i class="bi bi-arrow-clockwise"></i></button>
      <button type="button" class="btn btn-outline-secondary" id="log-back">${backLabel}</button>`, "log");
 
   const meta = $("#log-meta");
@@ -813,12 +820,87 @@ function banner(msg) {
   return `<div class="alert alert-warning py-2 mb-3" role="alert">${esc(msg)}</div>`;
 }
 
-function toolbar(placeholder, actionLabel) {
+function pageHelp(text) {
+  const tip = String(text || "").trim();
+  if (!tip) return "";
+  return `<button type="button" class="help-tip" data-tip="${esc(tip)}" aria-label="帮助"><i class="bi bi-question-circle"></i></button>`;
+}
+
+function ensureHelpFloat() {
+  let el = $("#help-float");
+  if (el) return el;
+  el = document.createElement("div");
+  el.id = "help-float";
+  el.className = "help-float hidden";
+  el.setAttribute("role", "tooltip");
+  document.body.appendChild(el);
+  return el;
+}
+
+function hideHelpFloat() {
+  const el = $("#help-float");
+  if (!el) return;
+  el.classList.add("hidden");
+  el.textContent = "";
+  state.helpTipBtn = null;
+}
+
+function showHelpFloat(btn) {
+  const tip = btn && btn.getAttribute("data-tip");
+  if (!tip) return;
+  const el = ensureHelpFloat();
+  el.textContent = tip;
+  el.classList.remove("hidden");
+  state.helpTipBtn = btn;
+  const box = btn.getBoundingClientRect();
+  const pad = 8;
+  const w = el.offsetWidth || 280;
+  const h = el.offsetHeight || 48;
+  let left = box.left;
+  let top = box.bottom + 8;
+  if (left + w > window.innerWidth - pad) left = window.innerWidth - pad - w;
+  if (left < pad) left = pad;
+  if (top + h > window.innerHeight - pad) top = Math.max(pad, box.top - h - 8);
+  el.style.left = `${Math.round(left)}px`;
+  el.style.top = `${Math.round(top)}px`;
+}
+
+function bindHelpTips() {
+  document.addEventListener("mouseover", (event) => {
+    const btn = event.target.closest && event.target.closest(".help-tip");
+    if (btn) {
+      if (state.helpTipBtn !== btn) showHelpFloat(btn);
+      return;
+    }
+    if (event.target.closest && event.target.closest("#help-float")) return;
+    if (state.helpTipBtn) hideHelpFloat();
+  });
+  document.addEventListener("focusin", (event) => {
+    const btn = event.target.closest && event.target.closest(".help-tip");
+    if (btn) showHelpFloat(btn);
+  });
+  document.addEventListener("focusout", (event) => {
+    if (event.target.closest && event.target.closest(".help-tip")) {
+      setTimeout(() => {
+        if (!document.activeElement || !document.activeElement.closest || !document.activeElement.closest(".help-tip")) {
+          hideHelpFloat();
+        }
+      }, 0);
+    }
+  });
+  document.addEventListener("scroll", () => {
+    if (state.helpTipBtn) hideHelpFloat();
+  }, true);
+  window.addEventListener("resize", hideHelpFloat);
+}
+
+function toolbar(placeholder, actionLabel, helpText) {
   return `<div class="toolbar">
-    <input class="form-control search" id="q" placeholder="${esc(placeholder)}">
+    <input class="form-control form-control-sm search" id="q" placeholder="${esc(placeholder)}">
+    ${pageHelp(helpText)}
     <span class="spacer"></span>
-    <button type="button" class="btn btn-outline-secondary" id="reload"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
-    ${actionLabel ? `<button type="button" class="btn btn-success" id="create"><i class="bi bi-plus-lg"></i> ${esc(actionLabel)}</button>` : ""}
+    <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="reload" title="刷新" aria-label="刷新"><i class="bi bi-arrow-clockwise"></i></button>
+    ${actionLabel ? `<button type="button" class="btn btn-sm btn-success btn-icon" id="create" title="${esc(actionLabel)}" aria-label="${esc(actionLabel)}"><i class="bi bi-plus-lg"></i></button>` : ""}
   </div>`;
 }
 
@@ -894,19 +976,18 @@ async function pageOverview(soft) {
   const certWarn = certAlertsHTML(data.certAlerts || []);
   $("#content").innerHTML = `
     <div class="overview">
-      ${h.os === "windows" ? '<p class="hint">当前进程跑在 Windows 上，适合开发调试。正式使用请部署到 Linux 主机。</p>' : ""}
       ${certWarn}
       <header class="overview-hero panel">
         <div class="overview-hero-main">
-          <div class="overview-kicker"><i class="bi bi-hdd-rack"></i> 主机概览</div>
+          <div class="overview-kicker"><i class="bi bi-hdd-rack"></i> 主机概览${h.os === "windows" ? pageHelp("当前进程跑在 Windows 上，适合开发调试。正式使用请部署到 Linux 主机。") : ""}</div>
           <h2 class="overview-title">${esc(h.hostname || "本机")}</h2>
           <p class="overview-sub">${esc((h.platform || h.os || "—").trim())} · 已运行 ${esc(fmtUptime(h.uptime))}${h.time ? ` · ${esc(h.timezone || "")}` : ""}</p>
         </div>
         <div class="overview-hero-actions">
-          <button type="button" class="btn btn-outline-secondary" id="open-host-term" ${h.os === "windows" ? "disabled title=\"仅 Linux 可用\"" : ""}><i class="bi bi-terminal"></i> 主机终端</button>
-          <button type="button" class="btn btn-outline-secondary" id="open-procs"><i class="bi bi-list-ul"></i> 进程 ${h.procCount || 0}</button>
-          <button type="button" class="btn btn-outline-secondary" id="open-service-logs"><i class="bi bi-journal-text"></i> 系统日志</button>
-          <button type="button" class="btn btn-outline-secondary" id="open-cleanup"><i class="bi bi-trash3"></i> 清理</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="open-host-term" ${h.os === "windows" ? "disabled" : ""} title="${h.os === "windows" ? "仅 Linux 可用" : "主机终端"}" aria-label="主机终端"><i class="bi bi-terminal"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="open-procs" title="进程 ${h.procCount || 0}" aria-label="进程"><i class="bi bi-list-ul"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="open-service-logs" title="系统日志" aria-label="系统日志"><i class="bi bi-journal-text"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="open-cleanup" title="系统清理" aria-label="系统清理"><i class="bi bi-trash3"></i></button>
         </div>
       </header>
       <section class="overview-section">
@@ -942,7 +1023,7 @@ async function pageOverview(soft) {
         <article class="panel">
           <div class="panel-head">
             <h3><i class="bi bi-box-seam"></i> Docker</h3>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="docker-settings"><i class="bi bi-gear"></i> 设置</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="docker-settings" title="Docker 设置" aria-label="Docker 设置"><i class="bi bi-gear"></i></button>
           </div>
           ${d.ok ? "" : banner(d.error || "无法连接 Docker")}
           <div class="stats">
@@ -1111,8 +1192,7 @@ async function openServiceLogs() {
     <span class="svc-log-main"><strong>${esc(item.label)}</strong><span class="sub">${esc(item.description || "")}</span></span>
     <i class="bi bi-chevron-right"></i>
   </button>`).join("");
-  openModal(modalTitle("bi-journal-text", "系统日志"), `<div class="svc-log-list">${rows}</div>
-    <p class="hint">LitePanel / Docker 读取 journal；OpenResty 读取容器标准输出。清空显示只隐藏此前内容，不删除磁盘日志。</p>`,
+  openModal(modalTitle("bi-journal-text", "系统日志", "LitePanel / Docker 读取 journal；OpenResty 读取容器标准输出。清空显示只隐藏此前内容，不删除磁盘日志。"), `<div class="svc-log-list">${rows}</div>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>`, true);
   $("#m-cancel").onclick = closeModal;
   document.querySelectorAll("#modal .svc-log-item").forEach((btn) => {
@@ -1160,8 +1240,7 @@ async function openSystemCleanup() {
       <span class="cleanup-meta"><span>${esc(count)}</span><span>${esc(bytes)}</span></span>
     </label>`;
   }).join("");
-  openModal(modalTitle("bi-trash3", "系统清理"), `<form class="form">
-    <p class="hint wide">先勾选要清理的内容。体积为估算值，实际释放以执行为准。数据卷、旧内核、过期备份默认不勾选。</p>
+  openModal(modalTitle("bi-trash3", "系统清理", "先勾选要清理的内容。体积为估算值，实际释放以执行为准。数据卷、旧内核、过期备份默认不勾选。"), `<form class="form">
     <div class="cleanup-list wide">${rows}</div>
   </form>`, `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-outline-danger" id="m-ok"><i class="bi bi-trash3"></i> 开始清理</button>`, true);
   $("#m-cancel").onclick = closeModal;
@@ -1191,32 +1270,29 @@ async function openDockerSettings() {
   const s = data.settings || {};
   const mirrors = (s.registryMirrors || []).join("\n");
   const insecure = (s.insecureRegistries || []).join("\n");
-  const live = (s.liveMirrors || []).length
-    ? `<p class="hint wide">当前引擎生效的镜像源：${esc((s.liveMirrors || []).join("，"))}</p>`
-    : `<p class="hint wide">保存后需重启 Docker 才会生效。配置文件：${esc(s.path || "/etc/docker/daemon.json")}</p>`;
+  const liveHelp = (s.liveMirrors || []).length
+    ? `当前引擎生效的镜像源：${(s.liveMirrors || []).join("，")}。每行一个 http(s) 地址；留空表示清除。只会改 daemon.json 对应项。私有 HTTP 仓库写主机名或 host:port，每行一个。`
+    : `保存后需重启 Docker 才会生效。配置文件：${s.path || "/etc/docker/daemon.json"}。每行一个 http(s) 地址；留空表示清除。只会改 daemon.json 对应项。私有 HTTP 仓库写主机名或 host:port，每行一个。`;
   openModal(modalTitle("bi-gear", "Docker 设置"), formShell([
     {
       id: "mirror",
       icon: "bi-hdd-network",
       label: "镜像源",
-      html: `${live}
-        <label class="wide">registry-mirrors<textarea id="dk-mirrors" class="code" spellcheck="false" placeholder="https://mirror.aliyuncs.com">${esc(mirrors)}</textarea></label>
-        <p class="hint wide">每行一个 http(s) 地址。留空表示清除镜像源。只会改 daemon.json 中的对应项，其它配置保留。</p>
-        <label class="wide">insecure-registries<textarea id="dk-insecure" class="code" spellcheck="false" placeholder="192.168.1.10:5000">${esc(insecure)}</textarea></label>
-        <p class="hint wide">私有 HTTP 仓库主机名或 host:port，每行一个。</p>`,
+      help: liveHelp,
+      html: `<label class="wide">registry-mirrors<textarea id="dk-mirrors" class="code" spellcheck="false" placeholder="https://mirror.aliyuncs.com">${esc(mirrors)}</textarea></label>
+        <label class="wide">insecure-registries<textarea id="dk-insecure" class="code" spellcheck="false" placeholder="192.168.1.10:5000">${esc(insecure)}</textarea></label>`,
     },
     {
       id: "log",
       icon: "bi-journal-text",
       label: "日志",
+      help: "对应 log-opts 的 max-size / max-file。两项都留空则去掉这两项；若写入会确保 log-driver 为 json-file。重启会短暂中断容器管理接口，容器通常按重启策略恢复。保存前会备份 daemon.json.bak。",
       html: `<label>单文件大小上限<input id="dk-log-size" value="${esc(s.logMaxSize || "")}" placeholder="10m"></label>
         <label>保留文件数<input id="dk-log-file" inputmode="numeric" value="${esc(s.logMaxFile || "")}" placeholder="3"></label>
-        <p class="hint wide">对应 log-opts 的 max-size / max-file。两项都留空则去掉这两项；若写入会确保 log-driver 为 json-file。</p>
-        <div class="wide checks"><label class="check"><input type="checkbox" id="dk-restart"> 保存后重启 Docker</label></div>
-        <p class="hint wide">重启会短暂中断容器管理接口，容器本身通常会按重启策略恢复。保存前会备份 daemon.json.bak。</p>`,
+        <div class="wide checks"><label class="check"><input type="checkbox" id="dk-restart"> 保存后重启 Docker</label></div>`,
     },
   ], "dk-form"), `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button>
-    <button type="button" class="btn btn-outline-secondary" id="dk-restart-now"><i class="bi bi-arrow-repeat"></i> 仅重启</button>
+    <button type="button" class="btn btn-outline-secondary btn-icon" id="dk-restart-now" title="仅重启" aria-label="仅重启"><i class="bi bi-arrow-repeat"></i></button>
     <button type="button" class="btn btn-success" id="m-save"><i class="bi bi-check-lg"></i> 保存</button>`, true);
   bindFormNav("dk-form");
   $("#m-cancel").onclick = closeModal;
@@ -1408,7 +1484,11 @@ function paintContainers(force) {
     }
   }
   const toggle = $("#toggle-system");
-  if (toggle) toggle.innerHTML = state.showSystem ? `<i class="bi bi-eye-slash"></i> 隐藏系统容器` : `<i class="bi bi-eye"></i> 展示系统容器`;
+  if (toggle) {
+    toggle.innerHTML = state.showSystem ? `<i class="bi bi-eye-slash"></i>` : `<i class="bi bi-eye"></i>`;
+    toggle.title = state.showSystem ? "隐藏系统容器" : "展示系统容器";
+    toggle.setAttribute("aria-label", toggle.title);
+  }
   const body = $("#c-body");
   if (!body) return;
   body.innerHTML = rows.length ? rows.map((row) => {
@@ -1598,14 +1678,13 @@ async function pageContainers(soft) {
   state.containersFp = fp;
 
   if (needShell) {
-    $("#content").innerHTML = toolbar("搜索容器或镜像", "创建容器") + `
+    $("#content").innerHTML = toolbar("搜索容器或镜像", "创建容器", "右键或「更多」可重建、提交镜像、下载日志和查看资源曲线。端口和 IP 超过两行会折叠。业务容器默认「失败最多重启 1 次」。") + `
       <div id="c-storm" class="hidden storm-box"></div>
-      <p class="hint">右键或「更多」可重建、提交镜像、下载日志和查看资源曲线。端口和 IP 超过两行会折叠。业务容器默认「失败最多重启 1 次」。</p>
       <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
         <th><input type="checkbox" data-pick="all" title="全选"></th>
         <th>名称</th><th>镜像</th><th>状态</th><th>端口</th><th>内网 IP</th><th>CPU</th><th>内存</th><th>操作</th>
       </tr></thead><tbody id="c-body"></tbody></table></div>`;
-    $("#create").insertAdjacentHTML("beforebegin", `<button type="button" class="btn btn-outline-secondary" id="toggle-system"><i class="bi bi-eye"></i> 展示系统容器</button><button type="button" class="btn btn-outline-secondary" id="export-compose"><i class="bi bi-filetype-yml"></i> 打包 Compose</button>`);
+    $("#create").insertAdjacentHTML("beforebegin", `<button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="toggle-system" title="展示系统容器" aria-label="展示系统容器"><i class="bi bi-eye"></i></button><button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="export-compose" title="打包 Compose" aria-label="打包 Compose"><i class="bi bi-filetype-yml"></i></button>`);
     $("#toggle-system").onclick = () => {
       state.showSystem = !state.showSystem;
       paintContainers(true);
@@ -1681,8 +1760,7 @@ async function openExportCompose() {
   }
   state.exportOverwrite = "";
   disposeCodeMirror();
-  openModal(modalTitle("bi-filetype-yml", "打包 Compose"), `<form class="form" id="export-form">
-      <p class="hint">已选 ${ids.length} 个容器。同名容器还在运行时，直接启动会因为名称冲突失败。</p>
+  openModal(modalTitle("bi-filetype-yml", "打包 Compose", `已选 ${ids.length} 个容器。同名容器还在运行时，直接启动会因为名称冲突失败。`), `<form class="form" id="export-form">
       <label>项目名称<input id="f-name" value="export" maxlength="63"></label>
       <div id="cm-host" class="cm-host cm-host-modal"></div>
     </form>`,
@@ -1830,9 +1908,9 @@ async function openCreateContainer(prefill) {
       id: "base",
       icon: "bi-sliders",
       label: "基本",
+      help: "只列出本机已下载镜像，未使用的排在前面。业务容器默认失败只重启 1 次，避免崩溃循环拖垮 dockerd。",
       html: `<label>名称<input id="f-name" placeholder="可留空，由 Docker 生成"></label>
         <label class="wide">镜像<select id="f-image">${imageSelectHTML(images, containers)}</select></label>
-        <p class="hint wide">只列出本机已经下载的镜像，未使用的排在前面。</p>
         <label class="wide">启动命令<input id="f-cmd" placeholder="空格分隔，留空则使用镜像默认命令"></label>
         <label>重启策略<select id="f-restart">
           <option value="on-failure:1">失败最多重启 1 次</option>
@@ -1842,15 +1920,14 @@ async function openCreateContainer(prefill) {
           <option value="on-failure:0">on-failure（无限）</option>
           <option value="no">no（不自动重启）</option>
         </select></label>
-        <p class="hint wide">业务容器默认失败只重启 1 次，避免崩溃循环拖垮 dockerd。</p>
         <div class="wide checks"><label class="check"><input type="checkbox" id="f-start" checked>创建后立即启动</label></div>`,
     },
     {
       id: "net",
       icon: "bi-diagram-2",
       label: "网络",
-      html: `<p class="hint wide">除宿主机网络和无网络外，都会留在统一网络 litepanel，IP 由 Docker 分配。</p>
-        <label class="wide">网络方式<select id="f-mode">
+      help: "除宿主机网络和无网络外，都会留在统一网络 litepanel，IP 由 Docker 分配。",
+      html: `<label class="wide">网络方式<select id="f-mode">
           <option value="networks">加入选定网络</option>
           <option value="host">宿主机网络</option>
           <option value="none">无网络</option>
@@ -1869,6 +1946,7 @@ async function openCreateContainer(prefill) {
       id: "run",
       icon: "bi-cpu",
       label: "运行",
+      help: "健康检查留空则使用镜像默认。内存 / CPU 填 0 或不填表示不限制。",
       html: `<label>内存上限（MB）<input id="f-mem" inputmode="numeric" placeholder="0 表示不限制"></label>
         <label>CPU 上限（核）<input id="f-cpu" inputmode="decimal" placeholder="例如 0.5，空表示不限制"></label>
         <label class="wide">健康检查命令<input id="f-health" placeholder="留空表示使用镜像默认，例如 curl -f http://127.0.0.1/ || exit 1"></label>
@@ -1881,8 +1959,8 @@ async function openCreateContainer(prefill) {
       id: "more",
       icon: "bi-shield-exclamation",
       label: "高级",
-      html: `<div class="wide checks"><label class="check"><input type="checkbox" id="f-priv">特权模式（谨慎开启）</label></div>
-        <p class="hint wide">特权模式会放宽容器权限，只在确实需要时开启。</p>`,
+      help: "特权模式会放宽容器权限，只在确实需要时开启。",
+      html: `<div class="wide checks"><label class="check"><input type="checkbox" id="f-priv">特权模式（谨慎开启）</label></div>`,
     },
   ], "create-form"), `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok"><i class="bi bi-plus-lg"></i> 创建</button>`, true);
   bindFormNav("create-form");
@@ -1970,8 +2048,8 @@ async function openEditContainer(id) {
       id: "base",
       icon: "bi-sliders",
       label: "基本",
-      html: `<p class="hint wide">改端口、挂载、命令或健康检查会重建容器；只改内存/CPU/重启策略可热更新。除宿主机网络和无网络外，都会留在统一网络 litepanel，IP 由 Docker 分配。</p>
-        <label>名称<input id="f-name" value="${esc(detail.name || "")}"></label>
+      help: "改端口、挂载、命令或健康检查会重建容器；只改内存/CPU/重启策略可热更新。除宿主机网络和无网络外，都会留在统一网络 litepanel。",
+      html: `<label>名称<input id="f-name" value="${esc(detail.name || "")}"></label>
         <label>镜像<select id="f-image">${imageSelectHTML(images, containers)}</select></label>
         <label>重启策略<select id="f-restart">
           <option value="on-failure:1">失败最多重启 1 次</option>
@@ -1990,6 +2068,7 @@ async function openEditContainer(id) {
       id: "net",
       icon: "bi-diagram-2",
       label: "网络",
+      help: "除宿主机网络和无网络外，都会留在统一网络 litepanel，IP 由 Docker 分配。",
       html: `<label class="wide">网络方式<select id="f-mode">
           <option value="networks">加入选定网络</option>
           <option value="host">宿主机网络</option>
@@ -2009,6 +2088,7 @@ async function openEditContainer(id) {
       id: "run",
       icon: "bi-cpu",
       label: "运行",
+      help: "健康检查留空表示关闭。内存 / CPU 填 0 或不填表示不限制。改健康检查会重建容器。",
       html: `<label>内存上限（MB）<input id="f-mem" inputmode="numeric" value="${esc(String(detail.memoryMB || ""))}" placeholder="0 表示不限制"></label>
         <label>CPU 上限（核）<input id="f-cpu" inputmode="decimal" value="${esc(cpu)}" placeholder="例如 0.5，空表示不限制"></label>
         <label class="wide">健康检查命令<input id="f-health" value="${esc(health.test || "")}" placeholder="留空表示关闭，例如 curl -f http://127.0.0.1/ || exit 1"></label>
@@ -2021,6 +2101,7 @@ async function openEditContainer(id) {
       id: "more",
       icon: "bi-shield-exclamation",
       label: "高级",
+      help: "特权模式会放宽容器权限，只在确实需要时开启。",
       html: `<div class="wide checks">
           <label class="check"><input type="checkbox" id="f-priv" ${detail.privileged ? "checked" : ""}>特权模式</label>
         </div>`,
@@ -2151,11 +2232,10 @@ async function recreateContainer(id, name) {
 
 function openCommitContainer(id, name, image) {
   const suggested = image && !String(image).startsWith("sha256:") ? image : (name || "app") + ":local";
-  openModal(modalTitle("bi-box", "提交为镜像"), `<div class="form">
+  openModal(modalTitle("bi-box", "提交为镜像", "把容器当前文件系统保存成新镜像，提交时会短暂暂停容器。可再到镜像页打标签或导出。"), `<div class="form">
     <label class="wide">容器<input value="${esc(name || "")}" readonly></label>
     <label class="wide">镜像标签<input id="f-commit-tag" value="${esc(suggested)}" spellcheck="false" placeholder="repo/app:1.0"></label>
     <label class="wide">说明（可选）<input id="f-commit-comment" placeholder="本次改动"></label>
-    <p class="hint">把容器当前文件系统保存成新镜像，提交时会短暂暂停容器。可再到镜像页打标签或导出。</p>
   </div>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">提交</button>`);
   $("#m-cancel").onclick = closeModal;
@@ -2181,11 +2261,13 @@ function openCommitContainer(id, name, image) {
 
 function openResourceChart(id, name) {
   const points = (state.statHistory && state.statHistory[id]) || [];
+  const help = points.length < 2
+    ? "曲线还在累积。容器页大约每 10 秒记录一次，保留最近约 6 分钟。请保持容器运行并停留在此页。"
+    : `绿线是 CPU（单核百分比），蓝线是内存占用百分比。共 ${points.length} 个点。`;
   const chart = points.length < 2
-    ? `<p class="hint">曲线还在累积。容器页大约每 10 秒记录一次，保留最近约 6 分钟。请保持容器运行并停留在此页。</p>`
-    : `<div class="resource-chart">${resourceChartSVG(points)}</div>
-       <p class="hint">绿线是 CPU（单核百分比），蓝线是内存占用百分比。共 ${points.length} 个点。</p>`;
-  openModal(modalTitle("bi-graph-up", "资源曲线 · " + (name || shortId(id))), chart,
+    ? `<p class="hint">暂无足够采样点</p>`
+    : `<div class="resource-chart">${resourceChartSVG(points)}</div>`;
+  openModal(modalTitle("bi-graph-up", "资源曲线 · " + (name || shortId(id)), help), chart,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>`, true);
   $("#m-cancel").onclick = closeModal;
 }
@@ -2280,7 +2362,7 @@ function openWebTerminal({ title, path, hint }) {
     return;
   }
   disposeTerminal();
-  openModal(modalTitle("bi-terminal", title), `
+  openModal(modalTitle("bi-terminal", title, hint || "彩色 ls / ll · 空闲 30 分钟断开"), `
     <div class="term-console">
       <div class="term-toolbar">
         <span class="term-hint" id="term-status">正在连接…</span>
@@ -2291,16 +2373,15 @@ function openWebTerminal({ title, path, hint }) {
           <span class="tl archive">压缩包</span>
           <span class="tl image">图片</span>
         </span>
-        <span class="term-meta">${esc(hint || "彩色 ls · ll 为详细列表")}</span>
         <div class="term-tools">
-          <button type="button" class="btn btn-sm btn-outline-secondary" id="term-font-down" title="缩小字体">A-</button>
-          <button type="button" class="btn btn-sm btn-outline-secondary" id="term-font-up" title="放大字体">A+</button>
-          <button type="button" class="btn btn-sm btn-outline-secondary" id="term-clear" title="清屏"><i class="bi bi-eraser"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="term-font-down" title="缩小字体" aria-label="缩小字体">A-</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="term-font-up" title="放大字体" aria-label="放大字体">A+</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="term-clear" title="清屏" aria-label="清屏"><i class="bi bi-eraser"></i></button>
         </div>
       </div>
       <div class="term-frame" id="term-frame"><div id="term" class="xterm-host"></div></div>
     </div>`,
-    `<button type="button" class="btn btn-outline-secondary" id="term-reconnect"><i class="bi bi-arrow-repeat"></i> 重连</button>
+    `<button type="button" class="btn btn-outline-secondary btn-icon" id="term-reconnect" title="重连" aria-label="重连"><i class="bi bi-arrow-repeat"></i></button>
      <button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>`, "log");
 
   const status = $("#term-status");
@@ -2457,15 +2538,14 @@ async function pageImages(soft) {
   }
   state.rows = rows;
   if (!soft || !$("#c-body")) {
-    $("#content").innerHTML = toolbar("搜索镜像", "拉取镜像") + `
-      <p class="hint">可拉取、导入、导出、打标签和查看详情。导入支持浏览器上传或服务器上的镜像包。点容器数可看谁在用。右键或「更多」里操作。</p>
+    $("#content").innerHTML = toolbar("搜索镜像", "拉取镜像", "可拉取、导入、导出、打标签和查看详情。导入支持浏览器上传或服务器上的镜像包。点容器数可看谁在用。右键或「更多」里操作。") + `
       <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
         <th>标签</th><th>ID</th><th>大小</th><th>创建时间</th><th>容器</th><th></th>
       </tr></thead><tbody id="c-body"></tbody></table></div>`;
     $("#create").insertAdjacentHTML("beforebegin", `
-      <button type="button" class="btn btn-outline-secondary" id="import-image"><i class="bi bi-upload"></i> 导入</button>
-      <button type="button" class="btn btn-outline-secondary" id="registry-login"><i class="bi bi-key"></i> 仓库登录</button>
-      <button type="button" class="btn btn-outline-secondary" id="prune-images"><i class="bi bi-trash3"></i> 清理未使用</button>`);
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="import-image" title="导入" aria-label="导入"><i class="bi bi-upload"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="registry-login" title="仓库登录" aria-label="仓库登录"><i class="bi bi-key"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="prune-images" title="清理未使用" aria-label="清理未使用"><i class="bi bi-trash3"></i></button>`);
     $("#reload").onclick = () => pageImages(false);
     bindBusy($("#prune-images"), () => pruneImages());
     bindBusy($("#import-image"), () => openImportImage());
@@ -2608,12 +2688,11 @@ function openUntagImage(ref) {
 
 function renderUntagModal(imageId, tags) {
   openModal(
-    modalTitle("bi-tags", "删除标签"),
-    `<p class="hint">删除标签不会影响其它标签。若删掉最后一个标签且镜像未被容器使用，镜像本身也会被清理。</p>
-     <ul class="prune-list">${tags.map((tag) => `
+    modalTitle("bi-tags", "删除标签", "删除标签不会影响其它标签。若删掉最后一个标签且镜像未被容器使用，镜像本身也会被清理。"),
+    `<ul class="prune-list">${tags.map((tag) => `
        <li class="d-flex align-items-center justify-content-between gap-2">
          <span>${esc(tag)}</span>
-         <button type="button" class="btn btn-sm btn-outline-danger" data-untag="${esc(tag)}"><i class="bi bi-x-lg"></i> 删除</button>
+         <button type="button" class="btn btn-sm btn-outline-danger btn-icon" data-untag="${esc(tag)}" title="删除" aria-label="删除"><i class="bi bi-x-lg"></i></button>
        </li>`).join("")}</ul>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>`
   );
@@ -2648,8 +2727,7 @@ async function untagImage(tag, imageId) {
 }
 
 function openPull() {
-  openModal(modalTitle("bi-cloud-arrow-down", "拉取镜像"), `<div class="form"><label>镜像<input id="f-pull" placeholder="redis:7-alpine"></label>
-    <p class="hint">拉取在后台进行，进度显示在右上角的任务中心。</p></div>`,
+  openModal(modalTitle("bi-cloud-arrow-down", "拉取镜像", "拉取在后台进行，进度显示在右上角的任务中心。"), `<div class="form"><label>镜像<input id="f-pull" placeholder="redis:7-alpine"></label></div>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">拉取</button>`);
   $("#m-cancel").onclick = closeModal;
   bindBusy($("#m-ok"), () => pullImage());
@@ -2684,22 +2762,21 @@ function openExportImage(ref, tag) {
   if (!ref) return;
   const label = (tag && tag !== "<none>") ? tag : ref;
   const startDir = state.lastImageExportDir || state.filePath || "/opt";
-  openModal(modalTitle("bi-download", "导出镜像"), `<div class="form">
+  openModal(modalTitle("bi-download", "导出镜像", "导出到服务器目录后可在「文件」里查看；也可直接下载到当前浏览器。"), `<div class="form">
     <label class="wide">镜像<input value="${esc(label)}" readonly></label>
     <label class="wide">保存目录
       <div class="path-pick">
         <input id="f-export-dir" value="${esc(startDir)}" spellcheck="false" placeholder="/opt">
-        <button type="button" class="btn btn-outline-secondary" id="f-export-pick">选择</button>
+        <button type="button" class="btn btn-outline-secondary btn-icon" id="f-export-pick" title="选择目录" aria-label="选择目录"><i class="bi bi-folder2-open"></i></button>
       </div>
     </label>
     <div id="f-export-browser" class="path-browser hidden"></div>
     <label class="wide">文件名<input id="f-export-name" value="${esc(defaultExportFileName(label))}" spellcheck="false"></label>
     <label class="check"><input type="checkbox" id="f-export-force"> 若文件已存在则覆盖</label>
-    <p class="hint">导出到服务器目录后可在「文件」里查看；也可直接下载到当前浏览器。</p>
   </div>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button>
-     <button type="button" class="btn btn-outline-secondary" id="m-download"><i class="bi bi-box-arrow-down"></i> 下载到浏览器</button>
-     <button type="button" class="btn btn-success" id="m-ok"><i class="bi bi-hdd"></i> 保存到服务器</button>`);
+     <button type="button" class="btn btn-outline-secondary btn-icon" id="m-download" title="下载到浏览器" aria-label="下载到浏览器"><i class="bi bi-box-arrow-down"></i></button>
+     <button type="button" class="btn btn-success btn-icon" id="m-ok" title="保存到服务器" aria-label="保存到服务器"><i class="bi bi-hdd"></i></button>`);
   $("#m-cancel").onclick = closeModal;
   $("#f-export-pick").onclick = () => {
     const start = ($("#f-export-dir").value || "").trim() || startDir;
@@ -2805,7 +2882,7 @@ async function paintDirBrowser({ boxId, inputId, path, fallback }) {
 
 function openImportImage() {
   const startDir = state.lastImageImportDir || state.filePath || "/opt";
-  openModal(modalTitle("bi-upload", "导入镜像"), `<div class="form">
+  openModal(modalTitle("bi-upload", "导入镜像", "可从浏览器上传，或选择服务器上已有的 .tar / .tar.gz 包（原文件会保留）。"), `<div class="form">
     <div class="wide checks">
       <label class="check"><input type="radio" name="imp-mode" value="upload" checked> 从浏览器上传</label>
       <label class="check"><input type="radio" name="imp-mode" value="server"> 从服务器选择</label>
@@ -2818,11 +2895,10 @@ function openImportImage() {
       <label class="wide">镜像包路径
         <div class="path-pick">
           <input id="f-image-path" spellcheck="false" placeholder="/opt/images/app.tar">
-          <button type="button" class="btn btn-outline-secondary" id="f-image-path-pick">选择</button>
+          <button type="button" class="btn btn-outline-secondary btn-icon" id="f-image-path-pick" title="选择" aria-label="选择"><i class="bi bi-folder2-open"></i></button>
         </div>
       </label>
       <div id="f-image-browser" class="path-browser hidden"></div>
-      <p class="hint">选择服务器上已有的 .tar / .tar.gz 包，原文件会保留。</p>
     </div>
   </div>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">导入</button>`);
@@ -2943,10 +3019,9 @@ async function paintArchiveBrowser({ boxId, inputId, path, fallback }) {
 function openTagImage(ref, tag) {
   const source = tag && tag !== "<none>" ? tag : (ref || "");
   if (!source) return;
-  openModal(modalTitle("bi-tag", "添加标签"), `<div class="form">
+  openModal(modalTitle("bi-tag", "添加标签", "只给现有镜像再加一个名字，不会复制镜像内容，也不会推送到仓库。"), `<div class="form">
     <label class="wide">源镜像<input value="${esc(source)}" readonly></label>
     <label class="wide">新标签<input id="f-new-tag" placeholder="registry.example.com/ns/app:1.0" spellcheck="false"></label>
-    <p class="hint">只给现有镜像再加一个名字，不会复制镜像内容，也不会推送到仓库。</p>
   </div>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">添加</button>`);
   $("#m-cancel").onclick = closeModal;
@@ -3022,9 +3097,8 @@ async function openImageUsers(ref) {
     toast("没有容器在使用这个镜像", "ok");
     return;
   }
-  openModal(modalTitle("bi-box-seam", "谁在用"), `<ul class="prune-list">${items.map((item) => `
-    <li>${esc(item.name || shortId(item.id))} · ${esc(containerStateText[item.state] || item.state || "—")} · ${esc(item.image || "")}</li>`).join("")}</ul>
-    <p class="hint">共 ${items.length} 个容器使用这个镜像。</p>`,
+  openModal(modalTitle("bi-box-seam", "谁在用", `共 ${items.length} 个容器使用这个镜像。`), `<ul class="prune-list">${items.map((item) => `
+    <li>${esc(item.name || shortId(item.id))} · ${esc(containerStateText[item.state] || item.state || "—")} · ${esc(item.image || "")}</li>`).join("")}</ul>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button><button type="button" class="btn btn-outline-secondary" id="m-go">打开容器页</button>`);
   $("#m-cancel").onclick = closeModal;
   $("#m-go").onclick = () => {
@@ -3043,15 +3117,17 @@ async function refreshRegistryButton() {
   const btn = $("#registry-login");
   if (!btn) return;
   const n = (state.registries || []).length;
-  btn.innerHTML = `<i class="bi bi-key"></i> 仓库登录${n ? `（${n}）` : ""}`;
+  btn.innerHTML = `<i class="bi bi-key"></i>`;
+  btn.title = n ? `仓库登录（已登录 ${n}）` : "仓库登录";
+  btn.setAttribute("aria-label", btn.title);
 }
 
 function registryListHTML(items) {
-  if (!items.length) return `<p class="hint">当前没有已登录的仓库。登录信息只保存在面板进程内存中，重启后需要重新登录。</p>`;
+  if (!items.length) return `<p class="hint">暂无已登录仓库</p>`;
   return `<ul class="prune-list">${items.map((item) => `
     <li class="d-flex align-items-center justify-content-between gap-2">
       <span>${esc(item.registry)} · ${esc(item.username || "")}</span>
-      <button type="button" class="btn btn-sm btn-outline-secondary" data-logout="${esc(item.registry)}">退出</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-logout="${esc(item.registry)}" title="退出" aria-label="退出"><i class="bi bi-box-arrow-right"></i></button>
     </li>`).join("")}</ul>`;
 }
 
@@ -3062,12 +3138,11 @@ async function openRegistryLogin() {
     items = data.items || [];
     state.registries = items;
   } catch {}
-  openModal(modalTitle("bi-key", "仓库登录"), `<div class="form">
+  openModal(modalTitle("bi-key", "仓库登录", "登录信息仅保存在当前面板进程内存中，重启后面板需重新登录。推送私有仓库前请先登录。"), `<div class="form">
     <div class="wide" id="reg-list">${registryListHTML(items)}</div>
     <label class="wide">仓库地址<input id="f-reg" placeholder="docker.io 或 registry.example.com:5000" value="docker.io"></label>
     <label>用户名<input id="f-reg-user" autocomplete="username"></label>
     <label>密码 / Token<input id="f-reg-pass" type="password" autocomplete="current-password"></label>
-    <p class="hint">登录信息仅保存在当前面板进程内存中，重启后面板需重新登录。推送私有仓库前请先登录。</p>
   </div>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">登录</button>`);
   $("#m-cancel").onclick = closeModal;
@@ -3108,13 +3183,12 @@ async function logoutRegistry(event) {
 
 function openPushImage(ref, tag) {
   const source = tag && tag !== "<none>" ? tag : (ref || "");
-  openModal(modalTitle("bi-cloud-upload", "推送镜像"), `<div class="form">
+  openModal(modalTitle("bi-cloud-upload", "推送镜像", "若目标与源不同，会先打标签再推送。进度在任务中心查看。"), `<div class="form">
     <label class="wide">源镜像<input id="f-push-source" value="${esc(source)}" readonly></label>
     <label class="wide">目标镜像<input id="f-push-target" value="${esc(source)}" placeholder="registry.example.com/ns/app:1.0"></label>
     <label class="wide">仓库地址（可选）<input id="f-push-reg" placeholder="留空则按目标镜像自动识别"></label>
     <label>用户名（可选）<input id="f-push-user" autocomplete="username" placeholder="已登录可留空"></label>
     <label>密码（可选）<input id="f-push-pass" type="password" autocomplete="current-password" placeholder="已登录可留空"></label>
-    <p class="hint">若目标与源不同，会先打标签再推送。进度在任务中心查看。</p>
   </div>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">推送</button>`);
   $("#m-cancel").onclick = closeModal;
@@ -3153,8 +3227,7 @@ async function pageNetworks() {
   try { rows = (await api("/api/networks")).items || []; }
   catch (err) { $("#content").innerHTML = banner(err.message); return; }
   state.rows = rows;
-  $("#content").innerHTML = toolbar("搜索网络", "创建网络") + `
-    <p class="hint">点容器数可看谁在用。右键或「更多」可查看详情、接入或断开容器。系统网络 bridge / host / none / litepanel 不能删除。</p>
+  $("#content").innerHTML = toolbar("搜索网络", "创建网络", "点容器数可看谁在用。右键或「更多」可查看详情、接入或断开容器。系统网络 bridge / host / none / litepanel 不能删除。") + `
     <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
       <th>名称</th><th>驱动</th><th>子网</th><th>网关</th><th>容器</th><th>范围</th><th></th>
     </tr></thead><tbody id="c-body"></tbody></table></div>`;
@@ -3301,12 +3374,11 @@ async function openNetworkUsers(id, name) {
     return;
   }
   const canDetach = networkAttachable(detail.name || name);
-  openModal(modalTitle("bi-box-seam", title), `<ul class="prune-list" id="net-users">${members.map((item) => `
+  openModal(modalTitle("bi-box-seam", title, `共 ${members.length} 个容器接入。`), `<ul class="prune-list" id="net-users">${members.map((item) => `
     <li class="d-flex align-items-center justify-content-between gap-2">
       <span>${esc(item.name || shortId(item.id))} · ${esc(item.ipv4 || "无 IP")} · ${esc(containerStateText[item.state] || item.state || "—")}</span>
-      ${canDetach ? `<button type="button" class="btn btn-sm btn-outline-danger" data-disconnect="${esc(item.id)}" data-cname="${esc(item.name || shortId(item.id))}"><i class="bi bi-x-lg"></i> 断开</button>` : ""}
-    </li>`).join("")}</ul>
-    <p class="hint">共 ${members.length} 个容器接入。</p>`,
+      ${canDetach ? `<button type="button" class="btn btn-sm btn-outline-danger btn-icon" data-disconnect="${esc(item.id)}" data-cname="${esc(item.name || shortId(item.id))}" title="断开" aria-label="断开"><i class="bi bi-x-lg"></i></button>` : ""}
+    </li>`).join("")}</ul>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>
      <button type="button" class="btn btn-outline-secondary" id="m-go">打开容器页</button>
      ${canDetach ? `<button type="button" class="btn btn-success" id="m-connect">接入容器</button>` : ""}`);
@@ -3360,10 +3432,9 @@ async function openNetworkConnect(id, name) {
   const options = choices.length
     ? choices.map((row) => `<option value="${esc(row.id)}">${esc(row.name || shortId(row.id))} · ${esc(row.state || "")}</option>`).join("")
     : `<option value="">没有可接入的容器</option>`;
-  openModal(modalTitle("bi-plugin", "接入容器 · " + (detail.name || name || "")), `<div class="form">
+  openModal(modalTitle("bi-plugin", "接入容器 · " + (detail.name || name || ""), "host / none 模式的容器不能再接入其它网络。接入 litepanel 后可用容器名互通。"), `<div class="form">
     <label class="wide">容器<select id="f-net-c">${options}</select></label>
     <label class="wide">固定 IPv4（可选）<input id="f-net-ip" placeholder="例如 172.18.0.20，留空由 Docker 分配" spellcheck="false"></label>
-    <p class="hint">host / none 模式的容器不能再接入其它网络。接入 litepanel 后可用容器名互通。</p>
   </div>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok" ${choices.length ? "" : "disabled"}>接入</button>`);
   $("#m-cancel").onclick = closeModal;
@@ -3389,7 +3460,7 @@ async function pageVolumes() {
   try { rows = (await api("/api/volumes")).items || []; }
   catch (err) { $("#content").innerHTML = banner(err.message); return; }
   state.rows = rows;
-  $("#content").innerHTML = toolbar("搜索存储卷", "创建存储卷") + `
+  $("#content").innerHTML = toolbar("搜索存储卷", "创建存储卷", "创建后使用 local 驱动。删除前请确认没有容器仍在使用该卷。") + `
     <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
       <th>名称</th><th>驱动</th><th>挂载点</th><th>创建时间</th><th></th>
     </tr></thead><tbody id="c-body"></tbody></table></div>`;
@@ -3422,7 +3493,7 @@ async function onVolumeClick(event) {
 
 function openVolume() {
   openModal(modalTitle("bi-hdd", "创建存储卷"), `<form class="form"><label>名称<input id="f-name" placeholder="app_data"></label>
-    <p class="hint">驱动使用 local。</p></form>`,
+    </form>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">创建</button>`);
   $("#m-cancel").onclick = closeModal;
   bindBusy($("#m-ok"), async () => {
@@ -3455,8 +3526,11 @@ async function pageCompose() {
   catch (err) { $("#content").innerHTML = banner(err.message); return; }
   $("#content").innerHTML = `<div class="split">
     <div class="split-side">
-      <button type="button" class="btn btn-success btn-block" id="new-compose"><i class="bi bi-plus-lg"></i> 新建项目</button>
-      <button type="button" class="btn btn-outline-secondary btn-block" id="upload-compose"><i class="bi bi-upload"></i> 上传编排</button>
+      <div class="compose-side-actions">
+        <button type="button" class="btn btn-sm btn-success btn-icon" id="new-compose" title="新建项目" aria-label="新建项目"><i class="bi bi-plus-lg"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="upload-compose" title="上传编排" aria-label="上传编排"><i class="bi bi-upload"></i></button>
+        ${pageHelp("选择左侧项目编辑编排，或新建 / 上传 docker-compose.yml。保存后可启动、停止或删除。")}
+      </div>
       <div id="compose-list"></div>
     </div>
     <div class="split-main" id="compose-editor"><div class="editor"><p class="hint"><i class="bi bi-stack"></i> 选择左侧项目，或新建一份编排。</p></div></div>
@@ -3481,17 +3555,16 @@ function showComposeEditor(name, content, fresh) {
   disposeComposeEditor();
   document.querySelectorAll(".project").forEach((el) => el.classList.toggle("active", el.dataset.name === name));
   $("#compose-editor").innerHTML = `<div class="editor compose-ed">
-    <label>项目名称<input id="f-name" value="${esc(name)}" ${fresh ? "" : "readonly"}></label>
+    <label><span class="label-text">项目名称${pageHelp("Ctrl/Cmd+S 保存 · YAML 高亮")}</span><input id="f-name" value="${esc(name)}" ${fresh ? "" : "readonly"}></label>
     <div id="compose-cm-host" class="cm-host compose-cm-host"></div>
-    <p class="hint compose-ed-hint">Ctrl/Cmd+S 保存 · YAML 高亮</p>
     <div class="ops">
-      <button type="button" class="btn btn-success" id="c-save"><i class="bi bi-check-lg"></i> 保存</button>
-      <button type="button" class="btn btn-outline-secondary" id="c-down"><i class="bi bi-download"></i> 下载</button>
-      <button type="button" class="btn btn-outline-secondary" data-run="up"><i class="bi bi-play"></i> 启动</button>
-      <button type="button" class="btn btn-outline-secondary" data-run="restart"><i class="bi bi-arrow-repeat"></i> 重启</button>
-      <button type="button" class="btn btn-outline-secondary" data-run="down"><i class="bi bi-stop"></i> 停止并删除容器</button>
-      <button type="button" class="btn btn-outline-secondary" data-run="logs"><i class="bi bi-terminal"></i> 日志</button>
-      <button type="button" class="btn btn-outline-danger" id="c-del"><i class="bi bi-trash"></i> 删除项目</button>
+      <button type="button" class="btn btn-sm btn-success btn-icon" id="c-save" title="保存" aria-label="保存"><i class="bi bi-check-lg"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="c-down" title="下载" aria-label="下载"><i class="bi bi-download"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="up" title="启动" aria-label="启动"><i class="bi bi-play"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="restart" title="重启" aria-label="重启"><i class="bi bi-arrow-repeat"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="down" title="停止并删除容器" aria-label="停止并删除容器"><i class="bi bi-stop"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-run="logs" title="日志" aria-label="日志"><i class="bi bi-terminal"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-danger btn-icon" id="c-del" title="删除项目" aria-label="删除项目"><i class="bi bi-trash"></i></button>
     </div>
   </div>`;
   state.composeCm = createPanelCM($("#compose-cm-host"), {
@@ -3646,9 +3719,8 @@ function openPassword() {
 
 function openPanelName() {
   closeSettingsPanel();
-  openModal(modalTitle("bi-pencil-square", "修改面板名称"), `<form class="form">
+  openModal(modalTitle("bi-pencil-square", "修改面板名称", "显示在登录页、侧栏和浏览器标题，最多 32 个字符。"), `<form class="form">
     <label>面板名称<input id="f-panel-name" maxlength="32" value="${esc(panelName())}" placeholder="LitePanel" required></label>
-    <p class="hint">显示在登录页、侧栏和浏览器标题，最多 32 个字符。</p>
   </form>`, `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">保存</button>`);
   $("#m-cancel").onclick = closeModal;
   const input = $("#f-panel-name");
@@ -3692,10 +3764,11 @@ async function pageFiles() {
       <td>${item.isDir ? "—" : esc(fmtBytes(item.size))}</td>
       <td class="sub">${esc(item.mode)}</td>
       <td>${esc(fmtTime(item.modTime))}</td>
-    </tr>`).join("") || emptyCell(4, "空目录", "bi-folder2-open")}</tbody></table></div>
-    <p class="hint">在文件或目录上右键可编辑、下载、压缩、解压、重命名或删除。压缩和解压在任务中心执行，文件会留在当前目录。</p>`;
+    </tr>`).join("") || emptyCell(4, "空目录", "bi-folder2-open")}</tbody></table></div>`;
   hideCtxMenu();
   bindFileToolbar();
+  const fileHelp = pageHelp("在文件或目录上右键可编辑、下载、压缩、解压、重命名或删除。压缩和解压在任务中心执行，文件会留在当前目录。");
+  if (fileHelp) $("#reload")?.insertAdjacentHTML("beforebegin", fileHelp);
   const table = $("#file-table");
   table.onclick = onFileClick;
   table.oncontextmenu = onFileContextMenu;
@@ -3977,8 +4050,7 @@ async function onFileClick(event) {
 
 function openCompress(path, name) {
   const base = name.replace(/\.tar\.gz$/i, "").replace(/\.tgz$/i, "").replace(/\.zip$/i, "");
-  openModal("压缩", `<form class="form">
-    <p class="hint">${esc(name)} 会压缩到当前目录。</p>
+  openModal(modalTitle("bi-file-zip", "压缩", `${name} 会压缩到当前目录。`), `<form class="form">
     <label>格式<select id="f-format"><option value="zip">zip</option><option value="tar.gz">tar.gz</option></select></label>
     <label>文件名<input id="f-name" value="${esc(base)}"></label>
   </form>`, `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">压缩</button>`);
@@ -4043,7 +4115,7 @@ async function editRemoteFile(path) {
     const lang = editorLangLabel(path);
     const baseName = String(path || "").split(/[\\/]/).pop() || path;
     disposeCodeMirror();
-    openModal(modalTitle("bi-pencil-square", "编辑 · " + baseName), `
+    openModal(modalTitle("bi-pencil-square", "编辑 · " + baseName, "Ctrl/Cmd+F 搜索 · Ctrl/Cmd+S 保存 · 超过 2MB 或二进制文件不可编辑"), `
       <div class="file-editor">
         <div class="file-editor-bar">
           <span class="file-editor-path" title="${esc(path)}">${esc(path)}</span>
@@ -4056,7 +4128,6 @@ async function editRemoteFile(path) {
           <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="cm-search-next" title="下一个" aria-label="下一个"><i class="bi bi-chevron-down"></i></button>
         </div>
         <div id="cm-host" class="cm-host"></div>
-        <p class="hint file-editor-hint">Ctrl/Cmd+F 搜索 · Ctrl/Cmd+S 保存 · 超过 2MB 或二进制文件不可编辑</p>
       </div>`,
       `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button>
        <button type="button" class="btn btn-success" id="m-ok"><i class="bi bi-check-lg"></i> 保存</button>`, "log");
@@ -4157,8 +4228,8 @@ function openUploadDialog(opts = {}) {
   const successToast = opts.successToast;
   const closeOnSuccess = opts.closeOnSuccess === true;
 
-  openModal(modalTitle(icon, title), `<div class="upload-panel">
-    ${hint ? `<p class="hint">${hint}</p>` : ""}
+  const helpText = String(hint || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+  openModal(modalTitle(icon, title, helpText), `<div class="upload-panel">
     <div class="upload-drop" id="upload-drop" tabindex="0">
       <i class="bi bi-cloud-arrow-up"></i>
       <div>${esc(dropHint)}</div>
@@ -4451,18 +4522,22 @@ async function pageGateway() {
       : `<span class="pill bad">${esc(status.name || "openresty")} 未运行</span>`;
   const warn = status.error ? banner(status.error) : "";
   const runtime = status.installed
-    ? `<button type="button" class="btn btn-outline-secondary" id="or-settings"><i class="bi bi-gear"></i> 设置</button>`
-    : `<button type="button" class="btn btn-success" id="or-install"><i class="bi bi-download"></i> 安装 OpenResty</button>`;
+    ? `<button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="or-settings" title="OpenResty 设置" aria-label="OpenResty 设置"><i class="bi bi-gear"></i></button>`
+    : `<button type="button" class="btn btn-sm btn-success btn-icon" id="or-install" title="安装 OpenResty" aria-label="安装 OpenResty"><i class="bi bi-download"></i></button>`;
+  const gwHelp = status.installed
+    ? "静态网站、反向代理和 TCP/UDP 转发都会先检查 OpenResty 配置，通过后才重载。免费证书要求域名已解析到本机且公网可访问 80 端口。非本面板管理的站点配置，只有在你主动操作时才会改动。"
+    : "尚未安装 OpenResty。安装会拉取官方镜像，按当前默认配置创建目录并启动容器。免费证书要求域名已解析到本机且公网可访问 80 端口。";
   $("#content").innerHTML = `
     <div class="toolbar filebar gw-bar">
       ${pill}
-      <span class="sub" title="${esc(data.confDir || "")}">站点 ${esc(data.confDir || "")}</span>
+      ${pageHelp(gwHelp)}
+      <span class="sub clip-line" title="${esc(data.confDir || "")}">${esc(data.confDir || "")}</span>
       <div class="gw-actions">
         ${runtime}
-        <button type="button" class="btn btn-outline-secondary" id="reload"><i class="bi bi-arrow-clockwise"></i> 重载</button>
-        <button type="button" class="btn btn-gw static" id="create-static"><i class="bi bi-folder2"></i> 静态网站</button>
-        <button type="button" class="btn btn-gw proxy" id="create-proxy"><i class="bi bi-signpost-split"></i> 反向代理</button>
-        <button type="button" class="btn btn-gw stream" id="create-stream"><i class="bi bi-ethernet"></i> TCP/UDP</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="reload" title="重载" aria-label="重载"><i class="bi bi-arrow-clockwise"></i></button>
+        <button type="button" class="btn btn-sm btn-gw static btn-icon" id="create-static" title="静态网站" aria-label="静态网站"><i class="bi bi-folder2"></i></button>
+        <button type="button" class="btn btn-sm btn-gw proxy btn-icon" id="create-proxy" title="反向代理" aria-label="反向代理"><i class="bi bi-signpost-split"></i></button>
+        <button type="button" class="btn btn-sm btn-gw stream btn-icon" id="create-stream" title="TCP/UDP" aria-label="TCP/UDP"><i class="bi bi-ethernet"></i></button>
       </div>
     </div>
     ${warn}
@@ -4477,8 +4552,8 @@ async function pageGateway() {
       <td>${gatewayTarget(site)}</td>
       <td>${gatewayAccess(site)}</td>
       <td class="ops">
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-edit="${esc(site.name)}"><i class="bi bi-pencil"></i> 编辑</button>
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-toggle="${esc(site.name)}" data-on="${site.enabled ? "1" : "0"}"><i class="bi ${site.enabled ? "bi-pause-circle" : "bi-play-circle"}"></i> ${site.enabled ? "停用" : "启用"}</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-edit="${esc(site.name)}" title="编辑" aria-label="编辑"><i class="bi bi-pencil"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-toggle="${esc(site.name)}" data-on="${site.enabled ? "1" : "0"}" title="${site.enabled ? "停用" : "启用"}" aria-label="${site.enabled ? "停用" : "启用"}"><i class="bi ${site.enabled ? "bi-pause-circle" : "bi-play-circle"}"></i></button>
         ${moreMenu(`
           ${site.kind === "static" && site.rootHost ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-files="${esc(site.rootHost)}"><i class="bi bi-folder2-open"></i> 文件</button>` : ""}
           ${(site.managed && (site.kind === "static" || site.kind === "proxy")) ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-cert="${esc(site.name)}"><i class="bi bi-shield-lock"></i> 证书</button>` : ""}
@@ -4486,8 +4561,7 @@ async function pageGateway() {
           <button type="button" class="btn btn-sm btn-outline-danger" data-del="${esc(site.name)}" data-managed="${site.managed ? "1" : "0"}" data-kind="${esc(site.kind || "")}"><i class="bi bi-trash"></i> 删除</button>
         `)}
       </td>
-    </tr>`).join("") || emptyCell(8, "还没有站点或转发", "bi-signpost-split")}</tbody></table></div>
-    <p class="hint">${status.installed ? "静态网站、反向代理和 TCP/UDP 转发都会先检查 OpenResty 配置，通过后才重载。" : "尚未安装 OpenResty。安装会拉取官方镜像，按当前默认配置创建目录并启动容器。"}免费证书要求域名已经解析到本机，并且公网可以访问 80 端口。非本面板管理的站点配置，只有在你主动操作时才会改动。</p>`;
+    </tr>`).join("") || emptyCell(8, "还没有站点或转发", "bi-signpost-split")}</tbody></table></div>`;
   if ($("#or-install")) bindBusy($("#or-install"), () => installOpenResty());
   if ($("#or-settings")) bindBusy($("#or-settings"), () => openOpenRestySettings());
   $("#reload").onclick = async () => {
@@ -4543,21 +4617,21 @@ async function openOpenRestySettings() {
       id: "base",
       icon: "bi-box-seam",
       label: "容器",
-      html: `<p class="hint wide">加入统一网络 litepanel。80 / 443 固定发布到宿主机。反代用容器名，IP 变化不用改配置。改镜像、重启策略或端口会重建容器，站点文件不动。日常改站点用「重载」即可，不要频繁重启容器。</p>
-        <label class="wide">镜像<input id="or-image" value="${esc(s.image || "")}"></label>
+      help: "加入统一网络 litepanel。80 / 443 固定发布到宿主机。反代用容器名，IP 变化不用改配置。改镜像、重启策略或端口会重建容器，站点文件不动。日常改站点用「重载」即可。额外端口可写单个或区间，例如 10000-20000、8443、53/udp；大区间重建更慢。",
+      html: `<label class="wide">镜像<input id="or-image" value="${esc(s.image || "")}"></label>
         <label>重启策略<select id="or-restart">
           <option value="unless-stopped">除非手动停止</option>
           <option value="always">总是重启</option>
           <option value="on-failure">失败时重启</option>
           <option value="no">不自动重启</option>
         </select></label>
-        <label class="wide">额外发布端口<textarea id="or-ports" class="code" spellcheck="false" placeholder="10000-20000">${esc(s.publishPorts || "")}</textarea></label>
-        <p class="hint wide">80 和 443 始终发布，这里只填额外端口。可写单个端口或区间，例如 10000-20000、8443、53/udp。默认 tcp，可用空格或换行分隔。大区间重建会更慢。</p>`,
+        <label class="wide">额外发布端口<textarea id="or-ports" class="code" spellcheck="false" placeholder="10000-20000">${esc(s.publishPorts || "")}</textarea></label>`,
     },
     {
       id: "perf",
       icon: "bi-speedometer2",
       label: "性能",
+      help: "这些项写入 OpenResty 主配置。工作进程可填 auto 或数字。",
       html: `<label>工作进程<input id="or-workers" value="${esc(s.workerProcesses || "auto")}"></label>
         <label>每进程连接数<input id="or-conn" inputmode="numeric" value="${esc(String(s.workerConnections || 5120))}"></label>
         <label>打开文件数<input id="or-nofile" inputmode="numeric" value="${esc(String(s.workerRlimitNofile || 51200))}"></label>
@@ -4567,6 +4641,7 @@ async function openOpenRestySettings() {
       id: "http",
       icon: "bi-globe2",
       label: "HTTP",
+      help: "作用于 HTTP 站点全局。上传大小、缓冲和压缩会影响所有站点。",
       html: `<label>上传大小上限<input id="or-body" value="${esc(s.clientMaxBody || "50m")}"></label>
         <label>请求头缓冲<input id="or-header" value="${esc(s.clientHeaderBuffer || "32k")}"></label>
         <label>保持连接秒数<input id="or-timeout" inputmode="numeric" value="${esc(String(s.keepaliveTimeout || 60))}"></label>
@@ -4578,6 +4653,7 @@ async function openOpenRestySettings() {
       id: "flags",
       icon: "bi-toggles2",
       label: "开关",
+      help: "生产环境建议关闭版本号显示。sendfile / tcp_nopush / tcp_nodelay 影响静态文件吞吐；gzip 影响压缩流量。",
       html: `<div class="wide checks">
           <label class="check"><input type="checkbox" id="or-tokens" ${check(s.serverTokens)}>显示 OpenResty 版本号</label>
           <label class="check"><input type="checkbox" id="or-sendfile" ${check(s.sendfile)}>启用 sendfile</label>
@@ -4738,23 +4814,25 @@ function upstreamChoices() {
 }
 
 function formShell(pages, formId = "form-shell") {
-  const nav = pages.map((page, i) => `<button type="button" class="${i === 0 ? "on" : ""}" data-tab="${esc(page.id)}"><i class="bi ${page.icon}"></i>${esc(page.label)}</button>`).join("");
-  const body = pages.map((page, i) => `<div class="form-page${i === 0 ? " on" : ""}" data-page="${esc(page.id)}">${page.html}</div>`).join("");
+  const nav = pages.map((page, i) => `<button type="button" class="${i === 0 ? "on" : ""}" data-tab="${esc(page.id)}"><i class="bi ${page.icon}"></i><span>${esc(page.label)}</span></button>`).join("");
+  const body = pages.map((page, i) => {
+    const help = page.help ? `<div class="form-page-help">${pageHelp(page.help)}</div>` : "";
+    return `<div class="form-page${i === 0 ? " on" : ""}" data-page="${esc(page.id)}">${help}${page.html}</div>`;
+  }).join("");
   return `<form id="${esc(formId)}" class="form form-shell"><nav class="form-nav">${nav}</nav><div class="form-main">${body}</div></form>`;
 }
 
 function lineFieldHTML(id, kind, label, hint) {
   return `<div class="wide field-block">
-    <div class="field-label">${esc(label)}</div>
+    <div class="field-label"><span class="label-text">${esc(label)}${pageHelp(hint)}</span></div>
     <div class="line-editor" id="${esc(id)}" data-kind="${esc(kind)}">
       <div class="line-editor-rows"></div>
       <div class="line-editor-actions">
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-act="add"><i class="bi bi-plus-lg"></i> 添加</button>
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-act="text"><i class="bi bi-textarea-t"></i> 文本</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-act="add" title="添加" aria-label="添加"><i class="bi bi-plus-lg"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-act="text" title="文本模式" aria-label="文本模式"><i class="bi bi-textarea-t"></i></button>
       </div>
       <textarea class="line-editor-raw hidden code" spellcheck="false"></textarea>
     </div>
-    ${hint ? `<p class="hint">${esc(hint)}</p>` : ""}
   </div>`;
 }
 
@@ -5085,6 +5163,7 @@ function bindFormNav(formId = "form-shell") {
   root.onsubmit = (event) => event.preventDefault();
   root.querySelectorAll(".form-nav button").forEach((btn) => {
     btn.onclick = () => {
+      hideHelpFloat();
       root.querySelectorAll(".form-nav button").forEach((item) => item.classList.toggle("on", item === btn));
       root.querySelectorAll(".form-page").forEach((page) => page.classList.toggle("on", page.dataset.page === btn.dataset.tab));
     };
@@ -5191,7 +5270,7 @@ function fmtDay(iso) {
 }
 
 function createHttps() {
-  return `<div class="wide checks"><label class="check"><input id="gw-https" type="checkbox"> 开启 HTTPS</label></div>
+  return `<div class="wide checks"><label class="check"><input id="gw-https" type="checkbox"> 开启 HTTPS</label>${pageHelp("可申请新证书、复用已申请过的证书，或粘贴 PEM。证书须覆盖本域名。")}</div>
     <div id="gw-https-box" class="wide hidden">
       <label>证书来源<select id="gw-cert-mode">
         <option value="acme" selected>申请 Let's Encrypt</option>
@@ -5204,7 +5283,6 @@ function createHttps() {
         <label>证书 PEM<textarea id="gw-cert" class="code" spellcheck="false"></textarea></label>
         <label>私钥 PEM<textarea id="gw-key" class="code" spellcheck="false"></textarea></label>
       </div>
-      <p class="hint">可申请新证书、复用已申请过的证书，或粘贴 PEM。证书须覆盖本域名。</p>
     </div>`;
 }
 
@@ -5215,7 +5293,7 @@ function gwPages(kind, site) {
   const name = site
     ? `<label>${nameLabel}<input value="${esc(site.serverName || site.name)}" readonly></label>`
     : `<label>${nameLabel}<input id="gw-name" placeholder="${stream ? "mysql-tcp" : "app.example.com"}" required></label>`;
-  const aliases = stream ? "" : `<label class="wide">域名别名<input id="gw-aliases" placeholder="www.example.com api.example.com"></label><p class="hint wide">多个别名用空格分开，也可以写 *.example.com。</p>`;
+  const aliases = stream ? "" : `<label class="wide"><span class="label-text">域名别名${pageHelp("多个别名用空格分开，也可以写 *.example.com。")}</span><input id="gw-aliases" placeholder="www.example.com api.example.com"></label>`;
   const target = stream ? "172.18.0.2:3306" : "http://172.18.0.5:80";
   const upstream = `<label>容器<select id="gw-up">${upstreamChoices()}</select></label><label>上游地址<input id="gw-target" value="${site ? esc(site.proxyPass || "") : ""}" placeholder="${target}" required></label>`;
   const https = stream ? "" : (site ? httpsFields(site) : createHttps());
@@ -5226,50 +5304,45 @@ function gwPages(kind, site) {
       || "须使用 OpenResty 已发布到宿主机的端口。请先在 OpenResty 设置里配置「额外发布端口」。";
     basic = `${name}
       <label>协议<select id="gw-proto"><option value="tcp" ${udp ? "" : "selected"}>TCP</option><option value="udp" ${udp ? "selected" : ""}>UDP</option></select></label>
-      <label>监听端口<input id="gw-listen" inputmode="numeric" value="${site ? esc(site.listen || "") : ""}" placeholder="13306" required></label>
-      <p class="hint wide">${esc(portHint)}</p>
+      <label><span class="label-text">监听端口${pageHelp(portHint)}</span><input id="gw-listen" inputmode="numeric" value="${site ? esc(site.listen || "") : ""}" placeholder="13306" required></label>
       ${upstream}`;
   } else if (!proxy) {
     basic = `${name}${aliases}${staticRootField(site)}${https}`;
   }
   const access = `<label>登录用户<input id="gw-user" autocomplete="off" placeholder="留空表示不登录"></label>
     <label>登录密码<input id="gw-pass" type="password" autocomplete="new-password" placeholder="设置后访问需要登录"></label>
-    <p class="hint wide">两项都留空时不启用登录。修改时密码留空则保持原密码。</p>
-    <label class="wide">允许来源<textarea id="gw-allow" class="code" spellcheck="false" placeholder="10.0.0.0/8 192.168.1.10"></textarea></label>
-    <p class="hint wide">留空表示所有来源。可以写 IP 或网段，用空格或换行分开。</p>`;
-  const extra = `<label class="wide">附加配置（专家）<textarea id="gw-extra" class="code" spellcheck="false" placeholder="add_header X-Test ok;"></textarea></label>
-    <p class="hint wide">写入当前站点块，保存前会校验。禁止 include、location、proxy_pass、root、lua 等危险指令；可用 add_header、rewrite、return 等。</p>`;
+    <label class="wide">允许来源<textarea id="gw-allow" class="code" spellcheck="false" placeholder="10.0.0.0/8 192.168.1.10"></textarea></label>`;
+  const accessHelp = "两项都留空时不启用登录。修改时密码留空则保持原密码。允许来源留空表示所有来源，可写 IP 或网段，用空格或换行分开。";
+  const extra = `<label class="wide"><span class="label-text">附加配置（专家）${pageHelp("写入当前站点块，保存前会校验。禁止 include、location、proxy_pass、root、lua 等危险指令；可用 add_header、rewrite、return 等。")}</span><textarea id="gw-extra" class="code" spellcheck="false" placeholder="add_header X-Test ok;"></textarea></label>`;
   if (stream) {
     return [
       { id: "base", icon: "bi-sliders", label: "基本", html: basic },
-      { id: "link", icon: "bi-ethernet", label: "连接", html: `<div class="wide checks"><label class="check"><input id="gw-local" type="checkbox"> 只监听本机</label><label class="check"><input id="gw-pp" type="checkbox"> 接受 PROXY 协议</label></div><p class="hint wide">只监听本机时，外网无法连入。PROXY 协议留给前面还有一层转发的情况。</p><label>连接超时（秒）<input id="gw-connect" inputmode="numeric" min="1" max="86400" value="10"></label><label>空闲超时（秒）<input id="gw-idle" inputmode="numeric" min="1" max="86400" value="3600"></label>` },
-      { id: "access", icon: "bi-shield-lock", label: "访问", html: `<label class="wide">允许来源<textarea id="gw-allow" class="code" spellcheck="false" placeholder="10.0.0.0/8"></textarea></label><p class="hint wide">留空表示所有来源。TCP/UDP 不能使用登录密码，只能限制来源。</p>` },
+      { id: "link", icon: "bi-ethernet", label: "连接", help: "只监听本机时，外网无法连入。PROXY 协议留给前面还有一层转发的情况。", html: `<div class="wide checks"><label class="check"><input id="gw-local" type="checkbox"> 只监听本机</label><label class="check"><input id="gw-pp" type="checkbox"> 接受 PROXY 协议</label></div><label>连接超时（秒）<input id="gw-connect" inputmode="numeric" min="1" max="86400" value="10"></label><label>空闲超时（秒）<input id="gw-idle" inputmode="numeric" min="1" max="86400" value="3600"></label>` },
+      { id: "access", icon: "bi-shield-lock", label: "访问", help: "留空表示所有来源。TCP/UDP 不能使用登录密码，只能限制来源。", html: `<label class="wide">允许来源<textarea id="gw-allow" class="code" spellcheck="false" placeholder="10.0.0.0/8"></textarea></label>` },
       { id: "more", icon: "bi-code-slash", label: "高级", html: extra },
     ];
   }
   if (proxy) {
     return [
       { id: "base", icon: "bi-sliders", label: "基本", html: basic },
-      { id: "forward", icon: "bi-signpost-split", label: "转发", html: `<label>上传大小<input id="gw-body" value="50m" placeholder="50m"></label><label>读取超时（秒）<input id="gw-read" inputmode="numeric" min="1" max="86400" value="3600"></label><label>连接超时（秒）<input id="gw-connect" inputmode="numeric" min="1" max="86400" value="60"></label><label>发送超时（秒）<input id="gw-send" inputmode="numeric" min="1" max="86400" value="60"></label><div class="wide checks"><label class="check"><input id="gw-ws" type="checkbox"> 长连接（WebSocket / SSE）</label></div><p class="hint wide">长连接会关闭缓冲。主路径 / 仍走基本页里的上游。路径模式默认「前缀」。 </p>${lineFieldHTML("le-paths", "paths", "路径转发", "模式：前缀(默认)/精确/正则。例如 /api/ → http://web-api:8080。去前缀仅前缀模式。最多 16 条，不能转发 /。")}` },
-      { id: "access", icon: "bi-shield-lock", label: "访问", html: access },
-      { id: "more", icon: "bi-code-slash", label: "高级", html: `<label class="wide">请求头<textarea id="gw-req" class="code" spellcheck="false" placeholder="X-App: litepanel"></textarea></label><label class="wide">响应头<textarea id="gw-resp" class="code" spellcheck="false" placeholder="X-Frame-Options: SAMEORIGIN"></textarea></label><label>静态资源缓存（天）<input id="gw-expires" inputmode="numeric" min="0" max="365" value="0"></label><div class="wide checks"><label class="check"><input id="gw-hsts" type="checkbox"> 开启 HSTS</label></div><p class="hint wide">缓存填 0 表示不单独缓存 js、css 和图片。HSTS 只在 HTTPS 下生效。</p>${extra}` },
+      { id: "forward", icon: "bi-signpost-split", label: "转发", help: "长连接会关闭缓冲。主路径 / 仍走基本页里的上游。路径模式默认「前缀」。", html: `<label>上传大小<input id="gw-body" value="50m" placeholder="50m"></label><label>读取超时（秒）<input id="gw-read" inputmode="numeric" min="1" max="86400" value="3600"></label><label>连接超时（秒）<input id="gw-connect" inputmode="numeric" min="1" max="86400" value="60"></label><label>发送超时（秒）<input id="gw-send" inputmode="numeric" min="1" max="86400" value="60"></label><div class="wide checks"><label class="check"><input id="gw-ws" type="checkbox"> 长连接（WebSocket / SSE）</label></div>${lineFieldHTML("le-paths", "paths", "路径转发", "模式：前缀(默认)/精确/正则。例如 /api/ → http://web-api:8080。去前缀仅前缀模式。最多 16 条，不能转发 /。")}` },
+      { id: "access", icon: "bi-shield-lock", label: "访问", help: accessHelp, html: access },
+      { id: "more", icon: "bi-code-slash", label: "高级", help: "缓存填 0 表示不单独缓存 js、css 和图片。HSTS 只在 HTTPS 下生效。", html: `<label class="wide">请求头<textarea id="gw-req" class="code" spellcheck="false" placeholder="X-App: litepanel"></textarea></label><label class="wide">响应头<textarea id="gw-resp" class="code" spellcheck="false" placeholder="X-Frame-Options: SAMEORIGIN"></textarea></label><label>静态资源缓存（天）<input id="gw-expires" inputmode="numeric" min="0" max="365" value="0"></label><div class="wide checks"><label class="check"><input id="gw-hsts" type="checkbox"> 开启 HSTS</label></div>${extra}` },
     ];
   }
   const spaOn = !site || !!(site.options && site.options.spa);
   return [
     { id: "base", icon: "bi-sliders", label: "基本", html: basic },
-    { id: "site", icon: "bi-folder", label: "站点", html: `<label class="wide">默认首页<input id="gw-index" value="index.html index.htm"></label><div class="wide checks"><label class="check"><input id="gw-spa" type="checkbox"${spaOn ? " checked" : ""}> 单页应用</label><label class="check"><input id="gw-auto" type="checkbox"> 允许列出目录</label></div><label>静态资源缓存（天）<input id="gw-expires" inputmode="numeric" min="0" max="365" value="7"></label><p class="hint wide">单页应用会把找不到的路径回退到 index.html，适合 Vue Router history 模式。新建默认开启。缓存填 0 表示不单独设置。</p>` },
-    { id: "forward", icon: "bi-signpost-split", label: "转发", html: `<p class="hint wide">静态文件走 /（SPA history）。接口按路径转发；模式默认「前缀」（^~，与现网一致）。精确 = 整路径命中；正则 / 正则* 按表达式匹配。去前缀仅前缀模式可用。</p>
-      ${lineFieldHTML("le-paths", "paths", "路径转发", "例：前缀 /prod-api/ → http://web-api:8080 并去前缀；精确 /health；正则 ^/api/v[0-9]+/。")}
+    { id: "site", icon: "bi-folder", label: "站点", help: "单页应用会把找不到的路径回退到 index.html，适合 Vue Router history 模式。新建默认开启。缓存填 0 表示不单独设置。", html: `<label class="wide">默认首页<input id="gw-index" value="index.html index.htm"></label><div class="wide checks"><label class="check"><input id="gw-spa" type="checkbox"${spaOn ? " checked" : ""}> 单页应用</label><label class="check"><input id="gw-auto" type="checkbox"> 允许列出目录</label></div><label>静态资源缓存（天）<input id="gw-expires" inputmode="numeric" min="0" max="365" value="7"></label>` },
+    { id: "forward", icon: "bi-signpost-split", label: "转发", help: "静态文件走 /（SPA history）。接口按路径转发；模式默认「前缀」。超时、长连接和请求头只作用于路径转发，不影响静态文件。", html: `${lineFieldHTML("le-paths", "paths", "路径转发", "例：前缀 /prod-api/ → http://web-api:8080 并去前缀；精确 /health；正则 ^/api/v[0-9]+/。")}
       <label>上传大小<input id="gw-body" value="50m" placeholder="50m"></label>
       <label>读取超时（秒）<input id="gw-read" inputmode="numeric" min="1" max="86400" value="3600"></label>
       <label>连接超时（秒）<input id="gw-connect" inputmode="numeric" min="1" max="86400" value="60"></label>
       <label>发送超时（秒）<input id="gw-send" inputmode="numeric" min="1" max="86400" value="60"></label>
       <div class="wide checks"><label class="check"><input id="gw-ws" type="checkbox"> 长连接（WebSocket / SSE）</label></div>
-      <label class="wide">请求头<textarea id="gw-req" class="code" spellcheck="false" placeholder="X-App: litepanel"></textarea></label>
-      <p class="hint wide">超时、长连接和请求头只作用于上方路径转发，不影响静态文件。</p>` },
-    { id: "access", icon: "bi-shield-lock", label: "访问", html: access },
-    { id: "more", icon: "bi-code-slash", label: "高级", html: `<label class="wide">响应头<textarea id="gw-resp" class="code" spellcheck="false" placeholder="X-Frame-Options: SAMEORIGIN"></textarea></label><div class="wide checks"><label class="check"><input id="gw-hsts" type="checkbox"> 开启 HSTS</label></div><p class="hint wide">HSTS 只在 HTTPS 下生效。</p>${extra}` },
+      <label class="wide">请求头<textarea id="gw-req" class="code" spellcheck="false" placeholder="X-App: litepanel"></textarea></label>` },
+    { id: "access", icon: "bi-shield-lock", label: "访问", help: accessHelp, html: access },
+    { id: "more", icon: "bi-code-slash", label: "高级", help: "HSTS 只在 HTTPS 下生效。", html: `<label class="wide">响应头<textarea id="gw-resp" class="code" spellcheck="false" placeholder="X-Frame-Options: SAMEORIGIN"></textarea></label><div class="wide checks"><label class="check"><input id="gw-hsts" type="checkbox"> 开启 HSTS</label></div>${extra}` },
   ];
 }
 
@@ -5283,14 +5356,13 @@ function staticRootField(site) {
   const value = site ? (site.rootHost || "") : "";
   const ph = defaultStaticRoot(site ? (site.serverName || site.name) : "");
   const www = state.wwwDir || "/opt/litepanel/www";
-  return `<label class="wide">网站目录
+  return `<label class="wide"><span class="label-text">网站目录${pageHelp(`留空使用默认目录。可手写或点「选择」；目录必须在 ${www} 下（已挂载到 OpenResty）。`)}</span>
       <div class="path-pick">
         <input id="gw-root" value="${esc(value)}" placeholder="${esc(ph)}" spellcheck="false">
-        <button type="button" class="btn btn-outline-secondary" id="gw-root-pick">选择</button>
+        <button type="button" class="btn btn-outline-secondary btn-icon" id="gw-root-pick" title="选择" aria-label="选择"><i class="bi bi-folder2-open"></i></button>
       </div>
     </label>
-    <div id="gw-root-browser" class="path-browser hidden"></div>
-    <p class="hint wide">留空使用默认目录。可手写或点「选择」；目录必须在 ${esc(www)} 下（已挂载到 OpenResty）。</p>`;
+    <div id="gw-root-browser" class="path-browser hidden"></div>`;
 }
 
 function bindStaticRoot() {
@@ -5411,7 +5483,7 @@ async function openGatewayCreate(kind) {
 }
 
 function httpsFields(site) {
-  return `<div class="wide checks"><label class="check"><input id="gw-https" type="checkbox" ${site.https ? "checked" : ""}> 开启 HTTPS</label></div>
+  return `<div class="wide checks"><label class="check"><input id="gw-https" type="checkbox" ${site.https ? "checked" : ""}> 开启 HTTPS</label>${pageHelp("新开启 HTTPS 时可申请、选用已有或粘贴 PEM。已开启的站点不改证书来源则继续用当前证书。")}</div>
     <div id="gw-https-box" class="wide hidden">
       <label>证书来源<select id="gw-cert-mode">
         <option value="acme" selected>申请 Let's Encrypt</option>
@@ -5424,7 +5496,6 @@ function httpsFields(site) {
         <label>证书 PEM<textarea id="gw-cert" class="code" spellcheck="false"></textarea></label>
         <label>私钥 PEM<textarea id="gw-key" class="code" spellcheck="false"></textarea></label>
       </div>
-      <p class="hint">新开启 HTTPS 时可申请、选用已有或粘贴 PEM。已开启的站点不改证书来源则继续用当前证书。</p>
     </div>`;
 }
 
@@ -5492,12 +5563,12 @@ async function openGatewayEdit(site) {
   const kindIcon = { static: "bi-folder2", proxy: "bi-signpost-split", stream: "bi-ethernet" }[site.kind] || "bi-globe2";
   const canEdit = site.managed ? (stream || proxy || site.kind === "static") : (proxy && !!site.proxyPass);
   if (!canEdit) {
-    openModal(modalTitle("bi-pencil", "编辑"), `<p class="hint">这个站点包含自定义配置，只能查看。</p>`, `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>`);
+    openModal(modalTitle("bi-pencil", "编辑", "这个站点包含自定义配置，只能查看。"), `<p class="hint">当前站点不可用表单编辑</p>`, `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>`);
     $("#m-cancel").onclick = closeModal;
     return;
   }
   if (!site.managed) {
-    openModal(modalTitle(kindIcon, "编辑" + gatewayKind(site.kind)), `<form id="gw-form" class="form"><label>域名<input value="${esc(site.serverName || site.name)}" readonly></label><label>容器<select id="gw-up">${upstreamChoices()}</select></label><label>上游地址<input id="gw-target" value="${esc(site.proxyPass || "")}" required></label><p class="hint">只会替换上游地址，其余已有配置保持不变。</p></form>`,
+    openModal(modalTitle(kindIcon, "编辑" + gatewayKind(site.kind), "只会替换上游地址，其余已有配置保持不变。"), `<form id="gw-form" class="form"><label>域名<input value="${esc(site.serverName || site.name)}" readonly></label><label>容器<select id="gw-up">${upstreamChoices()}</select></label><label>上游地址<input id="gw-target" value="${esc(site.proxyPass || "")}" required></label></form>`,
       `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok"><i class="bi bi-check-lg"></i> 保存并重载</button>`, true);
     $("#m-cancel").onclick = closeModal;
     const plain = $("#gw-form");
@@ -5554,18 +5625,16 @@ async function openCertificate(name) {
   await ensureCertificates();
   let site = null;
   try { site = await api("/api/gateway/sites/" + encodeURIComponent(name)); } catch (_) {}
-  const expire = site && site.certExpire
-    ? `<p class="hint">当前证书到期：${esc(fmtDay(site.certExpire))}</p>`
-    : `<p class="hint">当前站点还没有证书，或尚未启用 HTTPS。</p>`;
-  openModal(modalTitle("bi-shield-lock", "证书"), `<form class="form">
-    <p class="hint">${esc(site && site.serverName ? site.serverName : name)} 可选用已有证书、重新向 Let's Encrypt 申请，或手动续签。申请/续签进度在任务中心查看。</p>
-    ${expire}
+  const expireHelp = site && site.certExpire
+    ? `当前证书到期：${fmtDay(site.certExpire)}。可选用已有证书、重新向 Let's Encrypt 申请，或手动续签。申请/续签进度在任务中心查看。`
+    : "当前站点还没有证书，或尚未启用 HTTPS。可选用已有证书、重新申请或手动续签，进度在任务中心查看。";
+  openModal(modalTitle("bi-shield-lock", "证书 · " + (site && site.serverName ? site.serverName : name), expireHelp), `<form class="form">
     <label class="wide">选用已有证书<select id="gw-cert-source">${certOptionsHTML("")}</select></label>
     <label>邮箱（重新申请时）<input id="gw-email" type="email" value="${esc(state.acmeEmail || "")}" placeholder="you@example.com"></label>
   </form>`, `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>
-    <button type="button" class="btn btn-outline-secondary" id="m-renew"><i class="bi bi-arrow-repeat"></i> 续签</button>
-    <button type="button" class="btn btn-outline-secondary" id="m-reissue"><i class="bi bi-cloud-download"></i> 重新申请</button>
-    <button type="button" class="btn btn-success" id="m-use"><i class="bi bi-check-lg"></i> 使用所选</button>`, true);
+    <button type="button" class="btn btn-outline-secondary btn-icon" id="m-renew" title="续签" aria-label="续签"><i class="bi bi-arrow-repeat"></i></button>
+    <button type="button" class="btn btn-outline-secondary btn-icon" id="m-reissue" title="重新申请" aria-label="重新申请"><i class="bi bi-cloud-download"></i></button>
+    <button type="button" class="btn btn-success btn-icon" id="m-use" title="使用所选" aria-label="使用所选"><i class="bi bi-check-lg"></i></button>`, true);
   $("#m-cancel").onclick = closeModal;
   const runTask = async (action, okMsg) => {
     const started = await api("/api/gateway/sites/" + encodeURIComponent(name) + "/certificate", {
@@ -5670,12 +5739,11 @@ async function pageDatabases() {
   state.db = data;
   const rows = data.items || [];
   const pending = rows.some((row) => !row.joined);
-  $("#content").innerHTML = toolbar("搜索数据库", "创建数据库") + `
-    <p class="hint">MySQL、MariaDB、PostgreSQL 和 Redis 使用统一网络 ${esc(data.network)}，数据目录默认挂在宿主机（如 /opt/litepanel/apps/…/data），不用匿名卷。同一网络里的容器可以用名称访问，例如 shop:3306、redis:6379。</p>
+  $("#content").innerHTML = toolbar("搜索数据库", "创建数据库", `MySQL、MariaDB、PostgreSQL 和 Redis 使用统一网络 ${data.network || "litepanel"}，数据目录默认挂在宿主机。同一网络里的容器可以用名称访问，例如 shop:3306、redis:6379。`) + `
     <div class="table-wrap"><table class="table table-hover table-sm mb-0" id="c-table"><thead><tr>
       <th>名称</th><th>类型</th><th>状态</th><th>本机端口</th><th>统一网络</th><th>内网地址</th><th></th>
     </tr></thead><tbody id="c-body"></tbody></table></div>`;
-  $("#create").insertAdjacentHTML("beforebegin", `<button type="button" class="btn btn-outline-secondary" id="db-join"><i class="bi bi-plugin"></i> 接入已有数据库</button>`);
+  $("#create").insertAdjacentHTML("beforebegin", `<button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="db-join" title="接入已有数据库" aria-label="接入已有数据库"><i class="bi bi-plugin"></i></button>`);
   $("#reload").onclick = () => pageDatabases();
   bindBusy($("#create"), () => openCreateDatabase());
   bindBusy($("#db-join"), () => joinDatabases());
@@ -5697,9 +5765,9 @@ function paintDatabases() {
       <td><span class="pill ${row.joined ? "run" : "warn"}">${row.joined ? "已接入" : "未接入"}</span></td>
       <td>${esc(row.address || "—")}</td>
       <td class="ops">
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-db="${esc(row.name)}" data-act="edit"><i class="bi bi-pencil"></i> 编辑</button>
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-db="${esc(row.name)}" data-act="info"><i class="bi bi-info-circle"></i> 连接信息</button>
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-db="${esc(row.name)}" data-act="${run ? "stop" : "start"}"><i class="bi ${run ? "bi-stop" : "bi-play"}"></i> ${run ? "停止" : "启动"}</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-db="${esc(row.name)}" data-act="edit" title="编辑" aria-label="编辑"><i class="bi bi-pencil"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-db="${esc(row.name)}" data-act="info" title="连接信息" aria-label="连接信息"><i class="bi bi-info-circle"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-db="${esc(row.name)}" data-act="${run ? "stop" : "start"}" title="${run ? "停止" : "启动"}" aria-label="${run ? "停止" : "启动"}"><i class="bi ${run ? "bi-stop" : "bi-play"}"></i></button>
         ${moreMenu(`
           ${row.joined ? "" : `<button type="button" class="btn btn-sm btn-outline-secondary" data-db="${esc(row.name)}" data-act="join"><i class="bi bi-plugin"></i> 接入</button>`}
           <button type="button" class="btn btn-sm btn-outline-secondary" data-db="${esc(row.name)}" data-act="restart"><i class="bi bi-arrow-repeat"></i> 重启</button>
@@ -5728,8 +5796,8 @@ function openCreateDatabase() {
       id: "base",
       icon: "bi-sliders",
       label: "基本",
-      html: `<p class="hint wide">容器会加入统一网络 litepanel。本机没有镜像时会先拉取。数据保存在 /opt/litepanel/apps。</p>
-        <label>类型<select id="db-engine">${options}</select></label>
+      help: "容器会加入统一网络 litepanel。本机没有镜像时会先拉取。数据保存在 /opt/litepanel/apps。",
+      html: `<label>类型<select id="db-engine">${options}</select></label>
         <label>版本<select id="db-version"></select></label>
         <label>名称<input id="db-name" placeholder="例如 shop" required></label>
         <label>本机端口<input id="db-port" inputmode="numeric"></label>`,
@@ -5738,6 +5806,7 @@ function openCreateDatabase() {
       id: "access",
       icon: "bi-shield-lock",
       label: "访问",
+      help: "密码至少 8 位，可用字母、数字、点、下划线和中横线。数据库名可留空。",
       html: `<label class="wide">密码<input id="db-pass" type="password" placeholder="至少 8 位，字母、数字、点、下划线或中横线" required></label>
         <label class="wide" id="db-schema-label">数据库名<input id="db-schema" placeholder="可留空"></label>`,
     },
@@ -5822,8 +5891,8 @@ async function openDatabaseEdit(name) {
       id: "base",
       icon: "bi-sliders",
       label: "基本",
-      html: `<p class="hint wide">保存会按这些参数重建容器，数据目录和已接入网络保持不变。密码留空表示不修改。</p>
-        <label>类型<input value="${esc(data.title || "")}" readonly></label>
+      help: "保存会按这些参数重建容器，数据目录和已接入网络保持不变。密码留空表示不修改。",
+      html: `<label>类型<input value="${esc(data.title || "")}" readonly></label>
         <label>名称<input value="${esc(data.name || name)}" readonly></label>
         <label>版本<select id="db-version">${options}</select></label>
         <label>数据库名<input value="${esc(data.database || "—")}" readonly></label>
@@ -5833,18 +5902,19 @@ async function openDatabaseEdit(name) {
       id: "access",
       icon: "bi-ethernet",
       label: "访问",
+      help: "统一网络内始终可用容器名访问。不发布时，宿主机和网关不能直接用本机端口连入。",
       html: `<label>本机发布<select id="db-publish">
           <option value="all">全部网卡（0.0.0.0）</option>
           <option value="local">仅本机（127.0.0.1）</option>
           <option value="off">不发布到宿主机</option>
         </select></label>
-        <label id="db-port-label">本机端口<input id="db-port" inputmode="numeric" value="${esc(String(data.hostPort || data.port || ""))}"></label>
-        <p class="hint wide">统一网络内始终可用容器名访问。不发布时，宿主机和网关不能直接用本机端口连入。</p>`,
+        <label id="db-port-label">本机端口<input id="db-port" inputmode="numeric" value="${esc(String(data.hostPort || data.port || ""))}"></label>`,
     },
     {
       id: "runtime",
       icon: "bi-cpu",
       label: "运行",
+      help: "内存 / CPU 填 0 或不填表示不限制。",
       html: `<label>重启策略<select id="db-restart">
           <option value="unless-stopped">unless-stopped</option>
           <option value="always">always</option>
@@ -5876,7 +5946,15 @@ async function openDatabaseEdit(name) {
       </select></label>
       <div class="wide checks"><label class="check"><input id="db-aof" type="checkbox" ${data.appendonly ? "checked" : ""}>开启 AOF 持久化</label></div>`;
   }
-  pages.push({ id: "tune", icon: "bi-toggles2", label: "参数", html: tuning });
+  pages.push({
+    id: "tune",
+    icon: "bi-toggles2",
+    label: "参数",
+    help: redis
+      ? "maxmemory 与淘汰策略影响 Redis 内存行为；AOF 可提高持久化可靠性。"
+      : "时区、最大连接数等会写入数据库容器配置。",
+    html: tuning,
+  });
   openModal(modalTitle("bi-pencil", "编辑数据库"), formShell(pages, "db-edit"),
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button>
      <label class="check edit-start"><input type="checkbox" id="db-start" checked>保存后启动</label>
@@ -5944,8 +6022,7 @@ async function openDatabaseInfo(name) {
     ["内网地址", data.address || "未接入"], ["本机地址", data.hostAddress || "—"],
     ["用户", data.user || "—"], ["数据库", data.database || "—"], ["密码", data.password || "未能读取"],
   ];
-  openModal("连接信息 · " + name, `<dl class="detail">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
-    <p class="hint">同一网络中的容器使用内网地址。本机端口只供宿主机或网关访问。</p>`,
+  openModal(modalTitle("bi-info-circle", "连接信息 · " + name, "同一网络中的容器使用内网地址。本机端口只供宿主机或网关访问。"), `<dl class="detail">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">关闭</button>`);
   $("#m-cancel").onclick = closeModal;
 }
@@ -5985,12 +6062,12 @@ async function pageBackup() {
   const items = data.items || [];
   state.rows = items;
   $("#content").innerHTML = `<div class="toolbar">
+    ${pageHelp(`备份包含网关配置与站点、数据库数据目录、Redis 容器配置（不含 Redis 数据）、独立容器与 bind 挂载、网络和 Compose。不包含面板账号与 JWT、镜像层、命名卷数据。命名卷请自行在卷管理中备份。目录：${data.dir || ""}`)}
     <span class="spacer"></span>
-    <button type="button" class="btn btn-outline-secondary" id="reload"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
-    <button type="button" class="btn btn-outline-secondary" id="upload-backup"><i class="bi bi-upload"></i> 上传</button>
-    <button type="button" class="btn btn-success" id="create-backup"><i class="bi bi-plus-lg"></i> 创建备份</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="reload" title="刷新" aria-label="刷新"><i class="bi bi-arrow-clockwise"></i></button>
+    <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="upload-backup" title="上传备份" aria-label="上传备份"><i class="bi bi-upload"></i></button>
+    <button type="button" class="btn btn-sm btn-success btn-icon" id="create-backup" title="创建备份" aria-label="创建备份"><i class="bi bi-plus-lg"></i></button>
   </div>
-  <p class="hint">备份包含网关配置与站点、数据库数据目录、Redis 容器配置（不含 Redis 数据）、独立容器与 bind 挂载、网络和 Compose。不包含面板账号与 JWT、镜像层、命名卷数据。命名卷请自行在卷管理中备份。目录：${esc(data.dir || "")}</p>
   <div class="table-wrap"><table class="table table-hover table-sm mb-0"><thead><tr>
     <th>备份</th><th>时间</th><th>大小</th><th>内容</th><th></th>
   </tr></thead><tbody id="backup-body">${
@@ -6000,9 +6077,9 @@ async function pageBackup() {
       <td>${esc(fmtBytes(row.sizeBytes))}</td>
       <td class="sub">${esc(backupIncludes(row.manifest))}</td>
       <td class="ops">
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-act="down" data-id="${esc(row.id)}"><i class="bi bi-download"></i></button>
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-act="restore" data-id="${esc(row.id)}">恢复</button>
-        <button type="button" class="btn btn-sm btn-outline-danger" data-act="del" data-id="${esc(row.id)}"><i class="bi bi-trash"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-act="down" data-id="${esc(row.id)}" title="下载" aria-label="下载"><i class="bi bi-download"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary btn-icon" data-act="restore" data-id="${esc(row.id)}" title="恢复" aria-label="恢复"><i class="bi bi-arrow-counterclockwise"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-danger btn-icon" data-act="del" data-id="${esc(row.id)}" title="删除" aria-label="删除"><i class="bi bi-trash"></i></button>
       </td>
     </tr>`).join("") : emptyCell(5, "还没有备份", "bi-archive")
   }</tbody></table></div>`;
@@ -6023,13 +6100,12 @@ async function pageBackup() {
 }
 
 function openCreateBackup() {
-  openModal(modalTitle("bi-archive", "创建备份"), `<div class="form">
+  openModal(modalTitle("bi-archive", "创建备份", "备份在后台进行。数据库备份时会短暂停止对应容器以保证数据一致。"), `<div class="form">
     <label class="check"><input type="checkbox" id="bk-gw" checked>网关 / 站点 / OpenResty / 证书</label>
     <label class="check"><input type="checkbox" id="bk-db" checked>数据库（含 Redis 配置，不含 Redis 数据）</label>
     <label class="check"><input type="checkbox" id="bk-ct" checked>独立容器与本地挂载</label>
     <label class="check"><input type="checkbox" id="bk-net" checked>自定义网络</label>
     <label class="check"><input type="checkbox" id="bk-cp" checked>Compose 项目</label>
-    <p class="hint">备份在后台进行。数据库备份时会短暂停止对应容器以保证数据一致。</p>
   </div>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">开始备份</button>`);
   $("#m-cancel").onclick = closeModal;
@@ -6266,3 +6342,5 @@ fetch("/api/health").then((res) => res.json()).then((data) => {
     showLogin();
   }
 })();
+
+bindHelpTips();
