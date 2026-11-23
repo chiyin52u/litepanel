@@ -4664,6 +4664,10 @@ function openUploadDialog(opts = {}) {
 
   $("#m-cancel").onclick = closeModal;
   startBtn.onclick = () => runBusy(startBtn, async () => {
+    if (typeof opts.beforeStart === "function") {
+      const ok = await opts.beforeStart();
+      if (!ok) return;
+    }
     const overwrite = showOverwrite && $("#upload-overwrite") ? $("#upload-overwrite").checked : false;
     const ctx = { overwrite, paint };
     let ok = 0;
@@ -4880,7 +4884,7 @@ async function pageGateway() {
     ? `<button type="button" class="btn btn-sm btn-outline-secondary btn-icon" id="or-settings" title="OpenResty 设置" aria-label="OpenResty 设置"><i class="bi bi-gear"></i></button>`
     : `<button type="button" class="btn btn-sm btn-success btn-icon" id="or-install" title="安装 OpenResty" aria-label="安装 OpenResty"><i class="bi bi-download"></i></button>`;
   const gwHelp = status.installed
-    ? "静态网站、反向代理和 TCP/UDP 转发都会先检查 OpenResty 配置，通过后才重载。右键或「更多」可编辑、启停、证书与删除。免费证书要求域名已解析到本机且公网可访问 80 端口。"
+    ? "静态网站、反向代理和 TCP/UDP 转发都会先检查 OpenResty 配置，通过后才重载。右键或「更多」可编辑、启停、证书与删除。静态网站可用「网站更新」上传 zip，清空该站目录后解压替换。免费证书要求域名已解析到本机且公网可访问 80 端口。"
     : "尚未安装 OpenResty。安装会拉取官方镜像，按当前默认配置创建目录并启动容器。免费证书要求域名已解析到本机且公网可访问 80 端口。";
   state.gatewaySites = sites;
   $("#content").innerHTML = `
@@ -4933,7 +4937,8 @@ async function pageGateway() {
 function gatewayMoreHTML(site) {
   const name = esc(site.name);
   return `
-    ${site.kind === "static" ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-page="index" data-site="${name}"><i class="bi bi-file-earmark-richtext"></i> 编辑首页</button>
+    ${site.kind === "static" ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-site-update="${name}"><i class="bi bi-cloud-arrow-up"></i> 网站更新</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-page="index" data-site="${name}"><i class="bi bi-file-earmark-richtext"></i> 编辑首页</button>
     <button type="button" class="btn btn-sm btn-outline-secondary" data-page="notFound" data-site="${name}"><i class="bi bi-file-earmark-excel"></i> 编辑 404</button>
     <button type="button" class="btn btn-sm btn-outline-secondary" data-page="error" data-site="${name}"><i class="bi bi-file-earmark-medical"></i> 编辑 50x</button>` : ""}
     ${site.kind === "static" && site.rootHost ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-files="${esc(site.rootHost)}"><i class="bi bi-folder2-open"></i> 文件</button>` : ""}
@@ -6068,6 +6073,37 @@ async function openCertificate(name) {
   });
 }
 
+function openSiteUpdate(name) {
+  openUploadDialog({
+    title: "网站更新",
+    icon: "bi-cloud-arrow-up",
+    hint: "请把 index.html 放在压缩包根目录。目录结构会原样保留。上传完成后才会清空网站目录并解压；压缩包无效时不会改动现有文件。",
+    dropHint: "拖拽 zip 到此处，或点击选择",
+    dropSub: "只能上传一个 .zip 文件",
+    accept: ".zip,application/zip",
+    multiple: false,
+    startLabel: "上传并更新",
+    closeOnSuccess: true,
+    successToast: "网站文件已更新",
+    beforeStart: () => confirmBox(`将清空 ${name} 的网站目录，再用 zip 里的文件替换。确认继续？`),
+    filter(file) {
+      if (!String(file.name || "").toLowerCase().endsWith(".zip")) return "请上传 zip 压缩文件";
+      return "";
+    },
+    async uploadOne(item, ctx) {
+      const body = new FormData();
+      body.append("file", item.file);
+      await xhrForm("/api/gateway/sites/" + encodeURIComponent(name) + "/content", body, (loaded, total) => {
+        item.done = loaded;
+        item.total = total || item.file.size || 1;
+        const pct = Math.min(100, Math.round((item.done / item.total) * 100));
+        item.label = pct >= 100 ? "正在替换网站文件" : `上传中 ${pct}%`;
+        ctx.paint();
+      });
+    },
+  });
+}
+
 async function openGatewaySitePage(siteName, pageKey) {
   return withBusyKey(`gateway:page:${siteName}:${pageKey}`, async () => {
     try {
@@ -6096,6 +6132,11 @@ async function openOpenRestyPage(pageKey) {
 }
 
 async function onGatewayClick(event) {
+  const update = event.target.closest("[data-site-update]");
+  if (update) {
+    openSiteUpdate(update.dataset.siteUpdate);
+    return;
+  }
   const pageBtn = event.target.closest("[data-page][data-site]");
   if (pageBtn) {
     return openGatewaySitePage(pageBtn.dataset.site, pageBtn.dataset.page);

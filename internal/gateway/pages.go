@@ -1,10 +1,13 @@
 package gateway
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"remotecontrol/internal/files"
 )
 
 const defaultServerConf = `# litepanel-default
@@ -203,4 +206,37 @@ func (m *Manager) EnsureSitePages(name string) (map[string]string, error) {
 		}
 	}
 	return StaticPagePaths(hostRoot), nil
+}
+
+// ReplaceStatic clears a static site directory and extracts zipPath into it.
+// A zip that cannot be read leaves the current files in place.
+func (m *Manager) ReplaceStatic(name, zipPath string) error {
+	site, err := m.Get(name)
+	if err != nil {
+		return err
+	}
+	if site.Kind != KindStatic {
+		return errors.New("只能更新静态网站的文件")
+	}
+	host := strings.TrimSpace(site.RootHost)
+	if host == "" {
+		host, _, err = m.staticPaths(site.Name)
+	} else {
+		host, _, err = m.resolveStaticRoot(site.Name, host)
+	}
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(host)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return err
+		}
+		if err := os.MkdirAll(host, 0o755); err != nil {
+			return err
+		}
+	} else if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("网站目录不合法")
+	}
+	return files.ReplaceDirFromZip(host, zipPath)
 }

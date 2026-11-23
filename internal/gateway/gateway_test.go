@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"archive/zip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -493,5 +494,51 @@ func TestAdvancedStaticAndStream(t *testing.T) {
 	site, err := m.Get("db")
 	if err != nil || site.Listen != "13306" || !site.Options.BindLocal || site.Options.IdleSec != 90 {
 		t.Fatalf("%+v %v", site, err)
+	}
+}
+
+func TestReplaceStatic(t *testing.T) {
+	dir := t.TempDir()
+	www := t.TempDir()
+	m := New(dir, "/conf.d", www)
+	m.StreamDir = filepath.Join(dir, "stream.d")
+	if _, err := m.Create(Spec{Kind: KindStatic, ServerName: "www.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Create(Spec{ServerName: "api.example.com", Upstream: "http://10.0.0.8:8080"}); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(t.TempDir(), "web.zip")
+	out, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(out)
+	writer, err := zw.Create("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte("hello site")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ReplaceStatic("www.example.com", archive); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(www, "sites", "www.example.com", "index")
+	body, err := os.ReadFile(filepath.Join(root, "index.html"))
+	if err != nil || string(body) != "hello site" {
+		t.Fatalf("index %q %v", body, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "404.html")); !os.IsNotExist(err) {
+		t.Fatal("old static file remains")
+	}
+	if err := m.ReplaceStatic("api.example.com", archive); err == nil || !strings.Contains(err.Error(), "只能") {
+		t.Fatalf("proxy: %v", err)
 	}
 }

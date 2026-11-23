@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"remotecontrol/internal/dockerx"
+	"remotecontrol/internal/files"
 	"remotecontrol/internal/gateway"
 
 	"github.com/gin-gonic/gin"
@@ -147,6 +150,67 @@ func (a *API) gatewayGet(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, presentSite(site))
+}
+
+func (a *API) gatewayReplaceContent(c *gin.Context) {
+	const maxZip int64 = 1 << 30
+	name := strings.TrimSpace(c.Param("name"))
+	header, err := c.FormFile("file")
+	if err != nil {
+		bad(c, "请上传 zip 压缩文件")
+		return
+	}
+	filename := strings.ToLower(filepath.Base(header.Filename))
+	if !strings.HasSuffix(filename, ".zip") {
+		bad(c, "请上传 zip 压缩文件")
+		return
+	}
+	if header.Size > maxZip {
+		bad(c, "zip 不能超过 1GB")
+		return
+	}
+	src, err := header.Open()
+	if err != nil {
+		gatewayErr(c, err)
+		return
+	}
+	defer src.Close()
+	tmp, err := os.CreateTemp("", "litepanel-site-*.zip")
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	written, err := io.Copy(tmp, io.LimitReader(src, maxZip+1))
+	closeErr := tmp.Close()
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if closeErr != nil {
+		fail(c, closeErr)
+		return
+	}
+	if written == 0 {
+		bad(c, "请上传 zip 压缩文件")
+		return
+	}
+	if written > maxZip {
+		bad(c, "zip 不能超过 1GB")
+		return
+	}
+	if err := gatewayManager().ReplaceStatic(name, tmpName); err != nil {
+		var input *files.InputError
+		if errors.As(err, &input) {
+			bad(c, err.Error())
+			return
+		}
+		gatewayErr(c, err)
+		return
+	}
+	noteGateway(c, "更新网站文件", name)
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 func (a *API) ensureSitePages(c *gin.Context) {
