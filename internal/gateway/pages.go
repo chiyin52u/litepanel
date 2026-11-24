@@ -148,7 +148,7 @@ func EnsureStaticPages(hostRoot, siteName string) error {
 		title = filepath.Base(hostRoot)
 	}
 	pages := map[string]string{
-		filepath.Join(hostRoot, "index.html"): defaultIndexHTML(title, "把网站文件放在这个目录，或在网关中编辑本页。"),
+		filepath.Join(hostRoot, "index.html"): defaultIndexHTML(title, "把网站文件放在这个目录。"),
 		filepath.Join(hostRoot, "404.html"):   defaultNotFoundHTML(),
 		filepath.Join(hostRoot, "50x.html"):   defaultErrorHTML(),
 	}

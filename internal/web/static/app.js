@@ -4938,7 +4938,6 @@ function gatewayMoreHTML(site) {
   const name = esc(site.name);
   return `
     ${site.kind === "static" ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-site-update="${name}"><i class="bi bi-cloud-arrow-up"></i> 网站更新</button>
-    <button type="button" class="btn btn-sm btn-outline-secondary" data-page="index" data-site="${name}"><i class="bi bi-file-earmark-richtext"></i> 编辑首页</button>
     <button type="button" class="btn btn-sm btn-outline-secondary" data-page="notFound" data-site="${name}"><i class="bi bi-file-earmark-excel"></i> 编辑 404</button>
     <button type="button" class="btn btn-sm btn-outline-secondary" data-page="error" data-site="${name}"><i class="bi bi-file-earmark-medical"></i> 编辑 50x</button>` : ""}
     ${site.kind === "static" && site.rootHost ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-files="${esc(site.rootHost)}"><i class="bi bi-folder2-open"></i> 文件</button>` : ""}
@@ -6138,7 +6137,7 @@ async function onGatewayClick(event) {
     return;
   }
   const pageBtn = event.target.closest("[data-page][data-site]");
-  if (pageBtn) {
+  if (pageBtn && pageBtn.dataset.page !== "index") {
     return openGatewaySitePage(pageBtn.dataset.site, pageBtn.dataset.page);
   }
   const cert = event.target.closest("[data-cert]");
