@@ -1,10 +1,19 @@
 # LitePanel
 
-简易 Linux 面板，用来管理本机 Docker：容器、镜像、网络、存储卷和 Compose，以及服务器文件和 OpenResty 网关。程序是单个 Go 二进制，页面嵌在里面。
+简易 Linux 面板，用来管理本机 Docker，以及站点、数据库、文件和备份。程序是单个 Go 二进制，页面嵌在里面。
 
 支持 x86-64 和 ARM64。面板建议监听 `5612`。`80` 和 `443` 留给 OpenResty 网关。装好后在云安全组放行面板端口，用 `http://服务器IP:5612/` 打开。
 
 Compose 功能需要宿主机已有 `docker compose` 插件。发行包安装和开发机推送会在机器还没有 Docker 时安装 Docker；已经有 Docker 时不会重装，也不会升级 Docker。
+
+## 能做什么
+
+- **概览**：主机和 Docker 状态、进程、磁盘清理，以及 LitePanel、Docker、OpenResty 的日志。Linux 上可以打开主机终端。
+- **网关**：OpenResty 反向代理、静态站点和 TCP/UDP 转发，可为站点申请 Let's Encrypt 证书。
+- **数据库**：创建并管理 MySQL、MariaDB、PostgreSQL、Redis。
+- **文件**：浏览、编辑、上传、下载、压缩和解压服务器上的文件。
+- **备份**：把网关站点、证书、数据库数据、容器配置、自定义网络、Compose，以及勾选的命名卷，打成一个 `.tar.gz`，放在数据目录的 `backups/`。不包含面板账号、登录密钥、镜像层和 Redis 数据。恢复会覆盖同名业务资源，登录密码保持不变。
+- **Docker**：容器、镜像、网络、存储卷和 Compose。运行中的容器可以进终端、看日志；改配置后按新配置重建。镜像可以拉取、推送、导出和导入。
 
 ## 安装到 Linux
 
@@ -12,10 +21,10 @@ Compose 功能需要宿主机已有 `docker compose` 插件。发行包安装和
 
 ### 发行包
 
-适合在服务器上直接安装。到 [发行版](https://gitee.com/vshang/litepanel/releases) 查看标签，下面用 `VER` 表示，例如 `0.5.98`。amd64 机器把包名中的架构写成 `amd64`，ARM 机器写成 `arm64`。
+适合在服务器上直接安装。到 [发行版](https://gitee.com/vshang/litepanel/releases) 查看标签，下面用 `VER` 表示，例如 `0.6.23`。amd64 机器把包名中的架构写成 `amd64`，ARM 机器写成 `arm64`。
 
 ```bash
-VER=0.5.98
+VER=0.6.23
 cd /tmp
 curl -fL -O "https://gitee.com/vshang/litepanel/releases/download/${VER}/SHA256SUMS"
 curl -fL -O "https://gitee.com/vshang/litepanel/releases/download/${VER}/litepanel-${VER}-linux-amd64.tar.gz"
@@ -126,7 +135,7 @@ systemctl enable --now litepanel
 
 已安装的面板可以再用上面的发行包或开发机推送，模式保持 `auto` 或 `upgrade`。升级只替换面板程序，短暂停一下面板；正在运行的容器不会因此重启。
 
-装上带更新功能的版本之后，也可以登录面板，在概览页点击更新。有更高版本的发行包时按钮才会出现。
+也可以登录面板，点击侧栏底部的版本号检查更新。有更高版本时，按钮会变成「更新到 x.y.z」，确认后安装。在线更新只适用于用 systemd 装在 Linux amd64 或 arm64 上的面板。更新会短暂停一下面板，正在运行的容器不会重启。
 
 ## 本地开发
 
@@ -135,6 +144,8 @@ go run ./cmd/panel
 ```
 
 需要 Go 1.26。默认监听 `:8080`。首次启动会创建管理员 `admin`。未设置 `PANEL_PASSWORD` 时，随机密码写在 `data/initial-password`。
+
+在 Windows 上可以这样跑起来做界面调试。主机终端、systemd 日志和在线更新只在 Linux 上可用。
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
@@ -150,3 +161,7 @@ go run ./cmd/release
 ```
 
 这会清掉 `dist` 里上一版压缩包，并按 `internal/version/version.go` 的版本号重新生成 amd64、arm64 压缩包和 `SHA256SUMS`。
+
+## 许可
+
+[GNU AGPL-3.0](LICENSE)。
