@@ -6610,7 +6610,9 @@ async function onBackupClick(event) {
 }
 
 function openCreateBackup() {
-  openModal(modalTitle("bi-archive", "创建备份", "备份在后台进行。数据库备份时会短暂停止对应容器以保证数据一致。命名卷按挂载点打包，体积可能较大。"), `<div class="form">
+  openModal(modalTitle("bi-archive", "创建备份", "备份在后台进行。命名卷按挂载点打包，体积可能较大。"), `<div class="form">
+    <div class="alert alert-warning py-2 mb-0" id="bk-warn" role="alert">勾选数据库后，MySQL 等容器会先停止再启动，已有连接会中断。请确认这段时间不影响业务后再开始。Redis 只备份配置，不会停止。</div>
+    <label class="check" id="bk-ack-row"><input type="checkbox" id="bk-ack">我已确认当前可以短暂中断数据库，不影响业务</label>
     <label class="check"><input type="checkbox" id="bk-gw" checked>网关 / 站点 / OpenResty / 证书</label>
     <label class="check"><input type="checkbox" id="bk-db" checked>数据库（含 Redis 配置，不含 Redis 数据）</label>
     <label class="check"><input type="checkbox" id="bk-ct" checked>独立容器与本地挂载</label>
@@ -6619,8 +6621,22 @@ function openCreateBackup() {
     <label class="check"><input type="checkbox" id="bk-cp" checked>Compose 项目</label>
   </div>`,
     `<button type="button" class="btn btn-outline-secondary" id="m-cancel">取消</button><button type="button" class="btn btn-success" id="m-ok">开始备份</button>`);
+  const syncBackupWarn = () => {
+    const db = $("#bk-db").checked;
+    $("#bk-warn").classList.toggle("hidden", !db);
+    $("#bk-ack-row").classList.toggle("hidden", !db);
+    if (!db) $("#bk-ack").checked = false;
+    $("#m-ok").disabled = db && !$("#bk-ack").checked;
+  };
+  $("#bk-db").addEventListener("change", syncBackupWarn);
+  $("#bk-ack").addEventListener("change", syncBackupWarn);
+  syncBackupWarn();
   $("#m-cancel").onclick = closeModal;
   bindBusy($("#m-ok"), async () => {
+    if ($("#bk-db").checked && !$("#bk-ack").checked) {
+      toast("请先确认当前可以短暂中断数据库", "err");
+      return;
+    }
     try {
       const data = await api("/api/backups", {
         method: "POST",

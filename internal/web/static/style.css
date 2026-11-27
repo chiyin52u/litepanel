@@ -359,6 +359,10 @@ nav button.active { background: rgba(23, 138, 75, 0.45); color: #f3fff7; box-sha
   background-color: var(--primary);
   border-color: var(--primary);
 }
+.btn-success:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 .btn-success:hover, .btn-success:focus {
   background-color: var(--primary-dark);
   border-color: var(--primary-dark);
